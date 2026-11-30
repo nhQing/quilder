@@ -12,11 +12,17 @@ import 'server-only';
  * Agent dùng CÙNG dữ liệu đó để tự kiểm trước khi báo xong — nó thay câu "tôi đã
  * sửa xong" bằng "tôi đã sửa 3 node, đây là chữ trước và sau".
  *
- * ## Vì sao chỉ so id node và chữ thuần
+ * ## Vì sao chỉ so id node và chữ thuần — cộng hai danh sách đếm
  *
  * Diff style ở mức thuộc tính là một dự án riêng, và với người soát nó là nhiễu:
  * "n42.style.md.spacing.pt đổi từ 24 sang 32" không trả lời được câu hỏi trên.
  * Thứ trả lời được là: thêm gì, mất gì, chữ nào đổi.
+ *
+ * Nhưng KHÔNG nói gì về style thì sai theo kiểu khác: trước 30/11/2026 một trang chỉ
+ * đổi style báo "khong-doi" trong khi publish nó đổi site thật, và bản dịch chưa lên
+ * thì không được nhắc tới chút nào. Nên có thêm `styleChanged` (node đổi thứ không
+ * phải chữ — chỉ id, không chi tiết) và `translations` (khoá bản dịch sẽ đổi). Trạng
+ * thái lấy từ `publishImpact`, cùng nguồn với nhãn "cần publish" của builder.
  *
  * ## Vì sao cả hai doc phải đi qua `migrateDoc` TRƯỚC khi so
  *
@@ -25,11 +31,10 @@ import 'server-only';
  * mặt byte và vô dụng về mặt ý nghĩa.
  */
 
-import { prisma } from '@/lib/db';
 import { diffDocs, type DocDiff } from './doc-diff';
 import { describeDiff, liveHref, type DiffView } from './diff-view';
-import { migrateDoc } from '@/lib/doc/migrate';
-import type { Doc } from '@/lib/doc/types';
+import { loadPageStates, type PageState } from './page-pending';
+import { hasImpact, nonTextChangedNodes } from './unpublished';
 
 // Phép so đã chuyển sang `./doc-diff` — nó thuần, còn file này khai `server-only`
 // và import prisma. Re-export để mọi chỗ đang import từ đây vẫn chạy.
@@ -41,53 +46,23 @@ export interface PageDiff {
   title: string;
   status: 'moi' | 'da-sua' | 'khong-doi';
   diff: DocDiff;
+  /** Node có ở cả hai bản mà đổi style/props/effect/customCss (không phải chữ). */
+  styleChanged: string[];
+  /** Khoá bản dịch `locale:nodeId:field` sẽ đổi trên site khi publish trang này. */
+  translations: string[];
 }
 
-/** Bản nháp + bản đang chạy (đã migrate) của mọi trang, hoặc một trang. */
-async function loadPairs(pageId?: string) {
-  const site = await prisma.site.findFirst({ select: { id: true, activeReleaseId: true } });
-  if (!site) return [];
-
-  const pages = await prisma.page.findMany({
-    where: {
-      siteId: site.id,
-      archivedAt: null,
-      draftVersionId: { not: null },
-      ...(pageId ? { id: pageId } : {}),
-    },
-    orderBy: { slug: 'asc' },
-    select: {
-      id: true, slug: true, title: true,
-      draftVersion: { select: { doc: true } },
-    },
-  });
-
-  const liveByPage = new Map<string, unknown>();
-  if (site.activeReleaseId) {
-    const entries = await prisma.releaseEntry.findMany({
-      where: { releaseId: site.activeReleaseId },
-      select: { pageId: true, version: { select: { doc: true } } },
-    });
-    for (const e of entries) liveByPage.set(e.pageId, e.version.doc);
-  }
-
-  return pages.map((p) => {
-    const draft = migrateDoc(p.draftVersion!.doc);
-    const rawLive = liveByPage.get(p.id);
-    const live = rawLive ? migrateDoc(rawLive) : null;
-    return { page: p, live, draft };
-  });
-}
-
-function toPageDiff(p: { id: string; slug: string; title: string }, live: Doc | null, draft: Doc): PageDiff {
-  const diff = diffDocs(live, draft);
-  const touched = diff.added.length + diff.removed.length + diff.textChanged.length;
+function toPageDiff(state: PageState): PageDiff {
+  const { page, live, draft, impact } = state;
+  const diff = diffDocs(live?.doc ?? null, draft.doc);
   return {
-    pageId: p.id,
-    slug: p.slug,
-    title: p.title,
-    status: live === null ? 'moi' : touched ? 'da-sua' : 'khong-doi',
+    pageId: page.id,
+    slug: page.slug,
+    title: page.title,
+    status: impact.isNew ? 'moi' : hasImpact(impact) ? 'da-sua' : 'khong-doi',
     diff,
+    styleChanged: impact.treeChanged ? nonTextChangedNodes(live?.doc ?? null, draft.doc) : [],
+    translations: impact.translationKeys,
   };
 }
 
@@ -99,7 +74,7 @@ function toPageDiff(p: { id: string; slug: string; title: string }, live: Doc | 
  * sắp công bố một địa chỉ mới chứ không phải sửa một địa chỉ đang có.
  */
 export async function draftDiff(pageId?: string): Promise<PageDiff[]> {
-  return (await loadPairs(pageId)).map(({ page, live, draft }) => toPageDiff(page, live, draft));
+  return (await loadPageStates(pageId)).map(toPageDiff);
 }
 
 export interface PageDiffDetail extends PageDiff {
@@ -117,12 +92,12 @@ export interface PageDiffDetail extends PageDiff {
  * dựng ở server vì node BỊ XOÁ chỉ còn trong doc của bản đang chạy — client không có.
  */
 export async function draftDiffDetail(pageId: string): Promise<PageDiffDetail | null> {
-  const [pair] = await loadPairs(pageId);
-  if (!pair) return null;
-  const base = toPageDiff(pair.page, pair.live, pair.draft);
+  const [state] = await loadPageStates(pageId);
+  if (!state) return null;
+  const base = toPageDiff(state);
   return {
     ...base,
-    view: describeDiff(pair.live, pair.draft, base.diff),
+    view: describeDiff(state.live?.doc ?? null, state.draft.doc, base.diff),
     liveHref: liveHref(base.slug, base.status),
   };
 }
@@ -143,6 +118,8 @@ export function summarize(diffs: PageDiff[]): string {
     if (d.diff.added.length) bits.push(`thêm ${d.diff.added.length} node`);
     if (d.diff.removed.length) bits.push(`xoá ${d.diff.removed.length} node`);
     if (d.diff.textChanged.length) bits.push(`đổi chữ ở ${d.diff.textChanged.length} chỗ`);
+    if (d.styleChanged.length) bits.push(`đổi style/thuộc tính ở ${d.styleChanged.length} node`);
+    if (d.translations.length) bits.push(`${d.translations.length} bản dịch chưa lên site`);
     parts.push(`/${d.slug}: ${bits.join(', ')}`);
   }
   return parts.join('; ') + '. Site thật chưa đổi cho tới khi người dùng bấm Publish.';

@@ -11,7 +11,8 @@
  * đổi site thật. Đó là quyết định #3 của spec, và con số trên đây dùng cùng nguồn với
  * số trên nút Publish trong editor.
  *
- * Chi tiết diff vẫn hiện, nhưng ở hàng dưới và **có nhãn nói nó không tính style**.
+ * Chi tiết diff vẫn hiện ở hàng dưới, có nhãn nói nó đếm gì. Từ 30/11/2026 nó đếm cả số
+ * node đổi style và số bản dịch chưa lên — xem `pending-work.ts`.
  * Bày một con số mà không nói nó đếm gì là cách chắc chắn để có người đọc sai nó.
  *
  * ## Vì sao banner thay thế dòng đếm cũ
@@ -53,7 +54,7 @@ interface Row {
   title: string;
   status: 'moi' | 'da-sua';
   editCount: number | null;
-  diff: { added: number; removed: number; textChanged: number };
+  diff: { added: number; removed: number; textChanged: number; styleChanged?: number; translations?: number };
 }
 
 /** Một câu tiếng Việt cho phần diff. Rỗng khi diff không thấy gì. */
@@ -62,6 +63,8 @@ export function diffPhrase(d: Row['diff']): string {
   if (d.added) bits.push(`thêm ${d.added}`);
   if (d.removed) bits.push(`xoá ${d.removed}`);
   if (d.textChanged) bits.push(`đổi chữ ${d.textChanged}`);
+  if (d.styleChanged) bits.push(`đổi style ${d.styleChanged}`);
+  if (d.translations) bits.push(`bản dịch ${d.translations}`);
   return bits.join(' · ');
 }
 
@@ -190,7 +193,7 @@ export function PendingWork() {
                   <Badge
                     tone="neutral"
                     className="tabular-nums"
-                    title="Node và chữ. KHÔNG tính style — đổi màu hay khoảng cách không hiện ở đây."
+                    title="Node thêm/xoá, chữ đổi, số node đổi style, số bản dịch chưa lên site."
                   >
                     {phrase}
                   </Badge>

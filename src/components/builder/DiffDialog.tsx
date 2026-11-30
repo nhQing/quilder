@@ -56,6 +56,10 @@ export interface DiffDetail {
   status: string;
   view: DiffView;
   liveHref: string | null;
+  /** Node đổi style/props (không phải chữ) — chỉ đếm. */
+  styleChanged?: string[];
+  /** Khoá bản dịch `locale:nodeId:field` sẽ đổi khi publish trang này. */
+  translations?: string[];
 }
 
 /** Khổ màn so. Chiều cao là một màn thật — `100svh` bên trong khung nghĩa là nó. */
@@ -249,7 +253,14 @@ export function DiffDialog({ pageId, onClose }: { pageId: string | null; onClose
                 : 'Màu, khoảng cách, cỡ chữ thì xem ở khung bản nháp bên cạnh.'}{' '}
               Publish đưa lên site cả hai loại.
             </p>
-            {detail && <ChangeList view={detail.view} onPick={focusNode} />}
+            {detail && (
+              <ChangeList
+                view={detail.view}
+                onPick={focusNode}
+                styleCount={detail.styleChanged?.length ?? 0}
+                translationCount={detail.translations?.length ?? 0}
+              />
+            )}
             {focusMsg && <p className="text-mini text-shell-warn">{focusMsg}</p>}
           </aside>
 
@@ -381,13 +392,36 @@ function FramePane({
   );
 }
 
-function ChangeList({ view, onPick }: { view: DiffView; onPick: (i: ChangeItem) => void }) {
+function ChangeList({
+  view, onPick, styleCount = 0, translationCount = 0,
+}: { view: DiffView; onPick: (i: ChangeItem) => void; styleCount?: number; translationCount?: number }) {
+  /*
+   * Hai dòng đếm cho phần danh sách node không nói tới: style và bản dịch. Trước
+   * 30/11/2026 hộp này chỉ nói "nếu còn lần sửa thì phần đổi nằm ở style" — đoán, và
+   * bỏ sót hẳn bản dịch, thứ chỉ lên site khi publish CHÍNH trang này.
+   */
+  const extra = (styleCount > 0 || translationCount > 0) && (
+    <p className="text-small text-shell-muted">
+      {styleCount > 0 && (
+        <>
+          <strong className="text-shell-ink">{styleCount} node</strong> đổi style/thuộc tính — so bằng mắt ở hai khung.{' '}
+        </>
+      )}
+      {translationCount > 0 && (
+        <>
+          <strong className="text-shell-ink">{translationCount} bản dịch</strong> chưa lên site — chỉ lên khi publish trang này.
+        </>
+      )}
+    </p>
+  );
+
   if (!view.groups.length) {
     return (
-      <p className="text-small text-shell-muted">
-        Không thấy node hay chữ nào đổi. Nếu trang vẫn có lần sửa chưa publish thì phần đổi nằm ở{' '}
-        <strong className="text-shell-ink">style</strong> — so bằng mắt ở hai khung.
-      </p>
+      extra || (
+        <p className="text-small text-shell-muted">
+          Không thấy gì đổi — publish trang này không đổi site thật.
+        </p>
+      )
     );
   }
 
@@ -406,7 +440,12 @@ function ChangeList({ view, onPick }: { view: DiffView; onPick: (i: ChangeItem) 
     );
   }
 
-  return <div className="flex flex-col gap-4">{groups}</div>;
+  return (
+    <div className="flex flex-col gap-4">
+      {extra}
+      {groups}
+    </div>
+  );
 }
 
 const KIND: Record<ChangeItem['kind'], { text: string; tone: 'ok' | 'danger' | 'warn' }> = {

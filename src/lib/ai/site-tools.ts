@@ -518,8 +518,10 @@ const draftDiffTool: ToolDef = {
     'GỌI NÓ TRƯỚC KHI BÁO XONG. Nó là cách bạn tự kiểm rằng mình đã sửa đúng thứ ' +
     'được yêu cầu và không sửa gì khác — và là cùng dữ liệu mà người dùng sẽ đọc ' +
     'trước khi bấm Publish.\n\n' +
-    'Chỉ so cấu trúc và chữ, KHÔNG so style: "spacing đổi từ 24 sang 32" không trả ' +
-    'lời được câu hỏi "trang có gì khác".\n\n' +
+    'So cấu trúc và chữ chi tiết; style chỉ ĐẾM (styleChangedTotal = số node đổi ' +
+    'style/props/customCss), không liệt kê thuộc tính. translationsChanged = bản dịch ' +
+    '(locale:nodeId:field) của trang sẽ đổi trên site — bản dịch chỉ lên khi publish ' +
+    'CHÍNH trang đó. status "khong-doi" nghĩa là publish trang này không đổi gì.\n\n' +
     'Bỏ trống `pageId` để so mọi trang.',
   input: z.object({ pageId: z.string().optional() }).strict(),
   readOnly: true,
@@ -537,6 +539,9 @@ const draftDiffTool: ToolDef = {
         // context, và mười ví dụ đầu đã đủ để người soát biết chuyện gì xảy ra.
         textChanged: d.diff.textChanged.slice(0, 10),
         textChangedTotal: d.diff.textChanged.length,
+        styleChangedTotal: d.styleChanged.length,
+        translationsChanged: d.translations.slice(0, 10),
+        translationsChangedTotal: d.translations.length,
       })),
     };
   },

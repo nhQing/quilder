@@ -14,7 +14,9 @@ import 'server-only';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { loadPageStates } from '@/lib/builder/page-pending';
 import { rollbackWindowIds } from '@/lib/builder/rollback-window';
+import { hasImpact } from '@/lib/builder/unpublished';
 import { prisma } from '@/lib/db';
 import { rootTokens, TOKENS_CSS } from '@/lib/design/token-source';
 import { withPackVariables } from '@/lib/fonts/pack';
@@ -28,7 +30,7 @@ export interface PageSummary {
   title: string;
   description: string | null;
   updatedAt: Date;
-  /** Bản nháp đã khác bản đang publish chưa. */
+  /** Publish trang này có đổi site thật không: cây node khác về nội dung, hoặc bản dịch chưa lên. */
   hasUnpublishedChanges: boolean;
   isPublished: boolean;
   /** `Page.collection` thô — người đọc tự parse. */
@@ -60,6 +62,11 @@ export async function listPages(): Promise<PageSummary[]> {
     : [];
   const publishedByPage = new Map(published.map((e) => [e.pageId, e.versionId]));
 
+  // "Cần publish" = publish trang này sẽ đổi site thật: cây node khác về NỘI DUNG (không
+  // chỉ khác mã phiên bản), hoặc bản dịch của trang chưa lên — xem `unpublished.ts`.
+  const states = await loadPageStates();
+  const impactByPage = new Map(states.map((s) => [s.page.id, hasImpact(s.impact)]));
+
   return pages.map((p) => {
     const liveVersion = publishedByPage.get(p.id);
     return {
@@ -69,8 +76,7 @@ export async function listPages(): Promise<PageSummary[]> {
       description: p.description,
       updatedAt: p.updatedAt,
       isPublished: Boolean(liveVersion),
-      // Nháp khác bản live, hoặc chưa publish lần nào.
-      hasUnpublishedChanges: Boolean(p.draftVersionId) && p.draftVersionId !== liveVersion,
+      hasUnpublishedChanges: Boolean(p.draftVersionId) && (impactByPage.get(p.id) ?? false),
       collection: p.collection,
       draftVersionId: p.draftVersionId,
       system: p.system,

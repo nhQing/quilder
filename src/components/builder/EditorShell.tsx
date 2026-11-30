@@ -454,10 +454,10 @@ export function EditorShell({
     // là thao tác duy nhất không hỏi lại — trong khi xoá một node, thu hồi token
     // hay lùi bản đều có xác nhận. Nút lại nằm cách "Xem nháp" 8px.
     /*
-     * `hasUnpublishedChanges` so `draftVersionId` với bản live, tức nó CHỈ thấy
-     * thay đổi ở cây node của trang. Sửa component (`Preset.tree`) hay sửa bản
-     * dịch (`Translation`) không đụng tới nó, nhưng cả hai đều được chụp vào
-     * release lúc publish và đều lên site — xem mục 3.10 của HANDOFF.
+     * `hasUnpublishedChanges` (từ 30/11/2026, xem `unpublished.ts`) thấy cây node
+     * của trang VÀ bản dịch của trang. Nó vẫn không thấy component (`Preset.tree`):
+     * component dùng chung toàn site, được chụp vào release ở MỌI lần publish và lên
+     * site cho mọi trang — xem mục 3.10 của HANDOFF.
      *
      * Nên câu "trang này không có gì thay đổi" không được nói trần: đúng vào lúc
      * người dùng vừa sửa một component, nó mời họ bỏ qua trong khi thay đổi của
@@ -468,9 +468,9 @@ export function EditorShell({
       `Publish trang /${slug} lên site thật?\n\n`
         + (changed
           ? ''
-          : 'Cây node của TRANG này không đổi so với bản đang chạy — nhưng thay đổi ở '
-            + 'component hoặc bản dịch không được tính ở đây và vẫn sẽ lên site.\n\n')
-        + 'Các trang khác giữ nguyên bản đang chạy; bản nháp của chúng vẫn là nháp.\n'
+          : 'Trang này (cây node và bản dịch) không đổi so với bản đang chạy — nhưng thay '
+            + 'đổi ở component không được tính ở đây và vẫn sẽ lên site.\n\n')
+        + 'Các trang khác giữ nguyên bản đang chạy; bản nháp và bản dịch của chúng vẫn là nháp.\n'
         + 'Component, token và dữ liệu chung dùng chung cho cả site, nên sửa ở đó sẽ lên '
         + 'sóng cho mọi trang.\n\n'
         + 'Khách sẽ thấy ngay lập tức. Lùi lại được ở Lịch sử publish.',
