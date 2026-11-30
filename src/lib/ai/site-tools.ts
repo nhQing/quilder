@@ -519,9 +519,10 @@ const draftDiffTool: ToolDef = {
     'được yêu cầu và không sửa gì khác — và là cùng dữ liệu mà người dùng sẽ đọc ' +
     'trước khi bấm Publish.\n\n' +
     'So cấu trúc và chữ chi tiết; style chỉ ĐẾM (styleChangedTotal = số node đổi ' +
-    'style/props/customCss), không liệt kê thuộc tính. translationsChanged = bản dịch ' +
-    '(locale:nodeId:field) của trang sẽ đổi trên site — bản dịch chỉ lên khi publish ' +
-    'CHÍNH trang đó. status "khong-doi" nghĩa là publish trang này không đổi gì.\n\n' +
+    'style/props/customCss), không liệt kê thuộc tính. translationsChanged = số đơn vị ' +
+    'bản dịch của trang lệch site — chỉ lên khi publish CHÍNH trang đó. componentsChanged = ' +
+    'số component trang dùng đã sửa — lên ở MỌI lần publish. status "khong-doi" nghĩa là ' +
+    'publish trang này không đổi gì.\n\n' +
     'Bỏ trống `pageId` để so mọi trang.',
   input: z.object({ pageId: z.string().optional() }).strict(),
   readOnly: true,
@@ -540,8 +541,8 @@ const draftDiffTool: ToolDef = {
         textChanged: d.diff.textChanged.slice(0, 10),
         textChangedTotal: d.diff.textChanged.length,
         styleChangedTotal: d.styleChanged.length,
-        translationsChanged: d.translations.slice(0, 10),
-        translationsChangedTotal: d.translations.length,
+        translationsChanged: d.translations,
+        componentsChanged: d.components,
       })),
     };
   },

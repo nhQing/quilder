@@ -21,8 +21,9 @@ import 'server-only';
  * Nhưng KHÔNG nói gì về style thì sai theo kiểu khác: trước 30/11/2026 một trang chỉ
  * đổi style báo "khong-doi" trong khi publish nó đổi site thật, và bản dịch chưa lên
  * thì không được nhắc tới chút nào. Nên có thêm `styleChanged` (node đổi thứ không
- * phải chữ — chỉ id, không chi tiết) và `translations` (khoá bản dịch sẽ đổi). Trạng
- * thái lấy từ `publishImpact`, cùng nguồn với nhãn "cần publish" của builder.
+ * phải chữ — chỉ id, không chi tiết), `translations` và `components` (số đơn vị lệch,
+ * từ `pending-extra.ts`). Trạng thái lấy từ `publishImpact`, cùng nguồn với nhãn "cần
+ * publish" của builder.
  *
  * ## Vì sao cả hai doc phải đi qua `migrateDoc` TRƯỚC khi so
  *
@@ -48,8 +49,10 @@ export interface PageDiff {
   diff: DocDiff;
   /** Node có ở cả hai bản mà đổi style/props/effect/customCss (không phải chữ). */
   styleChanged: string[];
-  /** Khoá bản dịch `locale:nodeId:field` sẽ đổi trên site khi publish trang này. */
-  translations: string[];
+  /** Số đơn vị bản dịch lệch bản đang chạy — chỉ lên khi publish CHÍNH trang này. */
+  translations: number;
+  /** Số component trang dùng mà cây khác bản đã chụp — lên ở MỌI lần publish. */
+  components: number;
 }
 
 function toPageDiff(state: PageState): PageDiff {
@@ -62,7 +65,8 @@ function toPageDiff(state: PageState): PageDiff {
     status: impact.isNew ? 'moi' : hasImpact(impact) ? 'da-sua' : 'khong-doi',
     diff,
     styleChanged: impact.treeChanged ? nonTextChangedNodes(live?.doc ?? null, draft.doc) : [],
-    translations: impact.translationKeys,
+    translations: impact.extra.translations,
+    components: impact.extra.components,
   };
 }
 
@@ -119,7 +123,8 @@ export function summarize(diffs: PageDiff[]): string {
     if (d.diff.removed.length) bits.push(`xoá ${d.diff.removed.length} node`);
     if (d.diff.textChanged.length) bits.push(`đổi chữ ở ${d.diff.textChanged.length} chỗ`);
     if (d.styleChanged.length) bits.push(`đổi style/thuộc tính ở ${d.styleChanged.length} node`);
-    if (d.translations.length) bits.push(`${d.translations.length} bản dịch chưa lên site`);
+    if (d.translations) bits.push(`${d.translations} bản dịch chưa lên site`);
+    if (d.components) bits.push(`${d.components} component đã sửa (lên ở mọi lần publish)`);
     parts.push(`/${d.slug}: ${bits.join(', ')}`);
   }
   return parts.join('; ') + '. Site thật chưa đổi cho tới khi người dùng bấm Publish.';

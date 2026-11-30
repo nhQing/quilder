@@ -33,7 +33,8 @@ export interface RepeatItem {
    * ảo `taxonomy` lấy phần tử ĐẦU làm huy hiệu, nên một thứ tự không xác định là
    * một huy hiệu đổi chữ giữa hai lần tải trang.
    */
-  taxonomies?: { key: string; name: string }[];
+  /** `tag: true` = mục của field vai trò Tag — xem `taxonomy-fields.ts`. */
+  taxonomies?: { key: string; name: string; tag?: boolean }[];
   /**
    * Tác giả — `Entry.createdBy`, KHÔNG phải `updatedBy`. Xem `VIRTUAL_KEYS`.
    *
@@ -45,7 +46,6 @@ export interface RepeatItem {
 }
 
 const viNumber = new Intl.NumberFormat('vi-VN');
-const viDate = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'long' });
 
 /* ── Khoá ảo ──────────────────────────────────────────────────────────── */
 
@@ -121,20 +121,45 @@ export const VIRTUAL_KEYS: Record<string, VirtualKey> = {
     label: 'Ngày sửa gần nhất',
     note: 'ngày sửa gần nhất (cột `Entry.updatedAt`)',
   },
+  /*
+   * Danh mục và Tag (17/11/2026): `taxonomy`/`taxonomies` chỉ đọc mục của field vai trò
+   * DANH MỤC; `tag`/`tags` chỉ đọc mục của field vai trò TAG. Loại chỉ có một field phân
+   * loại (vai trò mặc định là Danh mục) thì `taxonomy` y như trước.
+   */
   taxonomy: {
-    read: (i) => i.taxonomies?.[0]?.name,
+    read: (i) => i.taxonomies?.find((t) => !t.tag)?.name,
     overrideData: true,
     label: 'Danh mục (cái đầu tiên)',
-    note: 'tên danh mục ĐẦU TIÊN của bài — dùng cho huy hiệu một chữ trên thẻ',
+    note: 'tên danh mục ĐẦU TIÊN của bài (không tính tag) — dùng cho huy hiệu một chữ trên thẻ',
   },
   taxonomies: {
     read: (i) => {
-      const names = i.taxonomies?.map((t) => t.name).filter(Boolean) ?? [];
+      const names = i.taxonomies?.filter((t) => !t.tag).map((t) => t.name).filter(Boolean) ?? [];
       return names.length ? names.join(', ') : undefined;
     },
     overrideData: true,
     label: 'Danh mục (tất cả)',
-    note: 'TẤT CẢ danh mục của bài, nối bằng dấu phẩy',
+    note: 'TẤT CẢ danh mục của bài (không tính tag), nối bằng dấu phẩy',
+  },
+  tag: {
+    /*
+     * Tag đầu tiên; bài chưa gắn tag nào thì rơi về danh mục đầu tiên. Không rơi thì ô
+     * nhãn nhận `undefined`, `itemOverrides` bỏ qua, và thẻ hiện CHỮ MẪU của component
+     * ("Danh mục") — sai hơn là hiện tên danh mục.
+     */
+    read: (i) => (i.taxonomies?.find((t) => t.tag) ?? i.taxonomies?.find((t) => !t.tag))?.name,
+    overrideData: true,
+    label: 'Tag (cái đầu tiên)',
+    note: 'tên TAG đầu tiên của bài; chưa có tag thì là danh mục đầu tiên — nhãn trên thẻ tin',
+  },
+  tags: {
+    read: (i) => {
+      const names = i.taxonomies?.filter((t) => t.tag).map((t) => t.name).filter(Boolean) ?? [];
+      return names.length ? names.join(', ') : undefined;
+    },
+    overrideData: true,
+    label: 'Tag (tất cả)',
+    note: 'TẤT CẢ tag của bài, nối bằng dấu phẩy',
   },
   author: {
     /*
@@ -239,10 +264,12 @@ export function toRichText(v: unknown): RichText | undefined {
  */
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/;
 
-export function toDateText(v: unknown): RichText | undefined {
+export function toDateText(v: unknown, locale = 'vi-VN'): RichText | undefined {
   if (typeof v !== 'string' || !ISO_DATETIME.test(v.trim())) return undefined;
   const d = new Date(v.trim());
-  return Number.isNaN(d.getTime()) ? undefined : [{ t: 'text', v: viDate.format(d) }];
+  if (Number.isNaN(d.getTime())) return undefined;
+  // Theo ngôn ngữ của trang (17/11/2026): `/en/blogs` từng in "3 tháng 9, 2025".
+  return [{ t: 'text', v: new Intl.DateTimeFormat(locale, { dateStyle: 'long' }).format(d) }];
 }
 
 /**
@@ -306,6 +333,8 @@ export interface HrefBases {
   detailBase?: string;
   /** Gốc trang danh mục, ví dụ '/blogs'. */
   taxonomyBase?: string;
+  /** Locale BCP-47 cho ngày (`vi-VN`, `en`). Vắng = `vi-VN`. */
+  dateLocale?: string;
 }
 
 export function itemOverrides(
@@ -346,7 +375,7 @@ export function itemOverrides(
       case 'label': {
         // Ngày TRƯỚC chữ: `toRichText` nhận mọi chuỗi, nên thử nó trước sẽ làm mọi
         // mốc thời gian hiện nguyên dạng ISO. Xem `toDateText`.
-        const rt = toDateText(raw) ?? toRichText(raw);
+        const rt = toDateText(raw, opts.dateLocale) ?? toRichText(raw);
         if (rt) at[target.as] = rt;
         break;
       }

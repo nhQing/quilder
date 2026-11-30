@@ -58,8 +58,8 @@ export interface DiffDetail {
   liveHref: string | null;
   /** Node đổi style/props (không phải chữ) — chỉ đếm. */
   styleChanged?: string[];
-  /** Khoá bản dịch `locale:nodeId:field` sẽ đổi khi publish trang này. */
-  translations?: string[];
+  /** Số đơn vị bản dịch lệch bản đang chạy — chỉ lên khi publish trang này. */
+  translations?: number;
 }
 
 /** Khổ màn so. Chiều cao là một màn thật — `100svh` bên trong khung nghĩa là nó. */
@@ -258,7 +258,7 @@ export function DiffDialog({ pageId, onClose }: { pageId: string | null; onClose
                 view={detail.view}
                 onPick={focusNode}
                 styleCount={detail.styleChanged?.length ?? 0}
-                translationCount={detail.translations?.length ?? 0}
+                translationCount={detail.translations ?? 0}
               />
             )}
             {focusMsg && <p className="text-mini text-shell-warn">{focusMsg}</p>}

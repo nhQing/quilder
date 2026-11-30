@@ -24,17 +24,19 @@
 
 - `setStyle` với `typography: { clamp: N }` THAY CẢ nhóm typography (`clamp` nằm trong
   `UNION_KEYS` của `src/lib/doc/ops.ts`) — luôn gửi đủ cả nhóm khi có `clamp`.
-- Site đặt `text-wrap: balance` cho h1–h3, maimoney.com thì không → tiêu đề xuống dòng sớm.
-  Đặt `typography.wrap` = `"pretty"` (hoặc `"normal"`, phát `text-wrap: wrap`).
+- Từ 20/11/2026 `reset.css` KHÔNG còn `text-wrap: balance` cho h1–h6 (maimoney.com không dùng,
+  tiêu đề xuống dòng sớm hơn trang thật). Node cần chia dòng đều thì tự đặt `typography.wrap`
+  = `"balance"`; node cũ đã đặt `"pretty"`/`"normal"` để né reset vẫn đúng, không cần gỡ.
 - `customCss` của AI ghi được MỌI property (từ 30/11/2026, bỏ allowlist) — kể cả biến `--mm-*`,
   `padding-inline` trong customCss do người viết của node clone. `setCustomCss` thay CẢ chuỗi:
   `get_node` trước, sửa đúng dòng, giữ phần còn lại. Node chưa có customCss thì vẫn ưu tiên
   style có kiểu (cảnh báo `css-typed-alternative` chỉ ô tương đương). Còn chặn: `<`, node `locked`.
   Builder đang chạy bản cũ hơn thì vẫn còn allowlist cho tới khi deploy.
-- Nhãn "cần publish" / `get_draft_diff` (từ 30/11/2026): tính theo việc publish có đổi site
-  không — cây node khác về NỘI DUNG, hoặc bản dịch của trang chưa lên (`styleChangedTotal`,
-  `translationsChanged`). Bản dịch chỉ lên khi publish CHÍNH trang đó; component lên ở mọi lần
-  publish. Ghi bản dịch cho Instance dùng chung (footer) phải ghi ở TỪNG trang.
+- Nhãn "cần publish" / `get_draft_diff` (từ 30/11/2026): trang chỉ "cần publish" khi publish nó
+  đổi site — cây node khác về NỘI DUNG (không chỉ khác mã phiên bản), hoặc còn bản dịch /
+  component lệch (`pending-extra.ts`). `get_draft_diff` trả thêm `styleChangedTotal`,
+  `translationsChanged`, `componentsChanged`. Bản dịch chỉ lên khi publish CHÍNH trang đó;
+  component lên ở mọi lần publish. Bản dịch cho Instance dùng chung (footer) ghi ở TỪNG trang.
 - Button không có con: icon/mũi tên làm bằng `fill.image` (SVG vẽ sẵn trong khung đúng tỉ
   lệ nút), nút có ảnh bên trong thì dựng Stack + nút "link-cover" phủ kín.
 - `layout.display` nhận họ table (`table`, `table-header-group`, `table-row-group`,
@@ -44,7 +46,6 @@
 - `htmlId` phải là slug (`a-z0-9-`, bắt đầu bằng chữ). Id camelCase ghi vào bằng đường khác
   (script, DB) vẫn render nhưng làm Xuất trang báo "Bản nháp không hợp lệ".
 - `get_node` ≤ 20 id, `apply_ops` ≤ 80 op; luôn `dryRun` trước batch lớn.
-- Font thân của site là SF Pro (`--font-body` bị đè), maimoney.com dùng Inter — chủ ý, giữ SF Pro.
 - Header/Footer dùng Instance của component dùng chung; header `fixed` cao 92px nên section
   đầu cần đủ padding-top.
 - Dải trượt: effect `slider` (part viewport/track/slide/prev/next). Mũi tên của maimoney.com

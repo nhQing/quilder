@@ -49,11 +49,14 @@ import { Button, ButtonLink, IconButton } from './ui/Button';
 import { Checkbox, SelectField, TextField } from './ui/Field';
 import { Icon } from './ui/Icon';
 import { Note } from './ui/Note';
+import { ConfirmDialog } from './ui/Overlay';
+import { leaveNeedsConfirm, schemaKey } from '@/lib/builder/schema-dirty';
 import { EmptyState, PageHeader } from './ui/Page';
+import { inPool } from '@/lib/collections/taxonomy-fields';
 
 export type GroupOption = { key: string; name: string; fieldCount: number };
 export type TypeOption = { key: string; name: string };
-export type TaxonomyOption = { id: string; key: string; name: string; parentId: string | null };
+export type TaxonomyOption = { id: string; key: string; name: string; parentId: string | null; fieldKey?: string | null };
 
 export type SchemaTarget =
   | {
@@ -296,7 +299,7 @@ function KeyField({
  * riêng (cấu trúc / lối thoát), và kiểu bị khoá phải nói được lý do bằng chữ.
  */
 function TypePicker({
-  open, onToggle, onClose, kind, hasTaxonomy, hasSeo, onPick,
+  open, onToggle, onClose, kind, hasSeo, onPick,
 }: {
   open: boolean;
   onToggle: () => void;
@@ -365,7 +368,8 @@ function TypePicker({
                 <div key={g.label} className="flex min-w-0 flex-col gap-0.5">
                   <p className={cn(ui.eyebrow, 'px-2.5 pt-1 pb-1')}>{g.label}</p>
                   {visible.map((t) => {
-                    const disabled = (t === 'taxonomy' && hasTaxonomy) || (t === 'seo' && hasSeo);
+                    // Nhiều field `taxonomy` được phép từ 17/11/2026 (mỗi field một danh sách).
+                    const disabled = t === 'seo' && hasSeo;
                     return (
                       <button
                         key={t}
@@ -400,12 +404,6 @@ function TypePicker({
               );
             })}
           </div>
-          {hasTaxonomy && kind === 'type' && (
-            <p className={cn(ui.hint, 'px-2.5')}>
-              <code className="font-shell-mono">taxonomy</code> đã có trong loại này — mỗi loại chỉ một field
-              danh mục.
-            </p>
-          )}
           <p className={cn(ui.hint, 'border-t border-shell-line px-2.5 pt-2.5 leading-relaxed')}>
             16 kiểu, và danh sách này đóng — cùng lý do 9 primitive node bị đóng băng. Năng lực mới đến qua
             nhóm field, không qua kiểu mới.
@@ -466,6 +464,39 @@ export function SchemaEditor({
   const [fresh, setFresh] = useState<Set<string>>(new Set());
   const [msg, setMsg] = useState<{ kind: 'ok' | 'warn' | 'err'; lines: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
+  // Xoá CẢ nhóm (chỉ màn nhóm field). Tách khỏi `busy` của nút Lưu: hai việc không chặn nhau.
+  const [deletingGroup, setDeletingGroup] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  /*
+   * Thay đổi chưa lưu: so với bản ĐÃ LƯU gần nhất (lúc mở màn, rồi sau mỗi lần Lưu thành công).
+   * Rời màn khi còn thay đổi thì hỏi trước — trước 19/11/2026 bấm quay lại là mất hết field
+   * vừa thêm, không một lời báo.
+   */
+  const [savedKey, setSavedKey] = useState(() =>
+    schemaKey({ fields: initialFields, titleField: target.kind === 'type' ? target.titleField : '' }),
+  );
+  const dirty = !parseWarning && schemaKey({ fields, titleField }) !== savedKey;
+  /** Đích đang chờ người dùng xác nhận bỏ thay đổi; `null` = hộp xác nhận đóng. */
+  const [leaveTo, setLeaveTo] = useState<string | null>(null);
+
+  // Tải lại / đóng tab / gõ địa chỉ khác: trình duyệt tự hỏi (không tuỳ biến được câu chữ).
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [dirty]);
+
+  /** onClick cho mọi link rời màn: còn thay đổi chưa lưu thì chặn lại để hỏi. */
+  const guardLeave = (href: string) => (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (!leaveNeedsConfirm(dirty, e)) return;
+    e.preventDefault();
+    setLeaveTo(href);
+  };
 
   const groupOptionsForPicker =
     // Nhóm đang sửa không tự chọn chính nó ở bộ chọn — lồng một nhóm vào chính
@@ -546,6 +577,9 @@ export function SchemaEditor({
     // handler async. Không bắt thì `setBusy(false)` không chạy — nút đứng
     // vĩnh viễn ở "Đang lưu…", disabled, không thông báo gì, và người dùng
     // chỉ còn cách tải lại trang — MẤT mọi thay đổi chưa lưu.
+    // Chụp đúng thứ được gửi đi: người dùng có thể gõ tiếp trong lúc chờ server, và phần gõ
+    // thêm đó vẫn là thay đổi CHƯA lưu.
+    const sentKey = schemaKey({ fields, titleField });
     try {
       const res =
         target.kind === 'type'
@@ -557,7 +591,15 @@ export function SchemaEditor({
           : await fetch('/api/collections/groups', {
               method: 'PUT',
               headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ key: target.key, name: target.name, schema: fields }),
+              body: JSON.stringify({
+                key: target.key,
+                name: target.name,
+                schema: fields,
+                // Bỏ hết field của một nhóm CHƯA AI DÙNG là chủ đích (dọn nhóm tạo sai), không phải
+                // lỗi client — lưới `allowEmpty` của lib chặn đúng ca ngược lại. Nhóm đang được
+                // dùng thì giữ nguyên lưới: bỏ hết field sẽ ẩn dữ liệu của mọi loại dùng nó.
+                allowEmpty: fields.length === 0 && target.usedByCount === 0,
+              }),
             });
 
       const json = (await res.json()) as { ok?: boolean; error?: string; warnings?: string[] };
@@ -573,6 +615,7 @@ export function SchemaEditor({
           : { kind: 'ok', lines: ['Đã lưu cấu trúc.'] },
       );
       setFresh(new Set());
+      setSavedKey(sentKey);
       router.refresh();
     } catch (e) {
       setMsg({
@@ -581,6 +624,30 @@ export function SchemaEditor({
           `Không gọi được server: ${e instanceof Error ? e.message : String(e)}. Thay đổi CHƯA mất — thử Lưu lại.`,
         ],
       });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
+   * Xoá cả nhóm field. Server từ chối (409) khi còn loại/nhóm khác trỏ tới nó và nói rõ chỗ
+   * nào — thông báo đó hiện nguyên văn trong hộp xác nhận.
+   */
+  async function removeGroup() {
+    if (target.kind !== 'group') return;
+    setBusy(true);
+    setDeleteError(null);
+    try {
+      const res = await fetch(`/api/collections/groups/${target.key}`, { method: 'DELETE' });
+      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) {
+        setDeleteError(json.error ?? `Lỗi ${res.status}`);
+        return;
+      }
+      router.push('/builder/content');
+      router.refresh();
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -611,7 +678,7 @@ export function SchemaEditor({
   return (
     <>
       <PageHeader
-        crumbs={[{ label: 'Kho dữ liệu', href: '/builder/content' }]}
+        back={{ href: '/builder/content', label: 'Kho dữ liệu', onClick: guardLeave('/builder/content') }}
         title={target.name}
         count={`${fields.length} field`}
         description={
@@ -630,9 +697,27 @@ export function SchemaEditor({
         actions={
           <>
             {target.kind === 'type' && (
-              <ButtonLink href={`/builder/content/${target.key}`} variant="secondary" icon="list">
+              <ButtonLink
+                href={`/builder/content/${target.key}`}
+                variant="secondary"
+                icon="list"
+                onClick={guardLeave(`/builder/content/${target.key}`)}
+              >
                 Xem bảng entry
               </ButtonLink>
+            )}
+            {target.kind === 'group' && (
+              <Button
+                variant="danger"
+                icon="trash"
+                disabled={busy}
+                onClick={() => {
+                  setDeleteError(null);
+                  setDeletingGroup(true);
+                }}
+              >
+                Xoá nhóm
+              </Button>
             )}
             <Button
               variant="primary"
@@ -651,6 +736,39 @@ export function SchemaEditor({
           </>
         }
       />
+
+      <ConfirmDialog
+        open={leaveTo !== null}
+        onClose={() => setLeaveTo(null)}
+        onConfirm={() => {
+          const to = leaveTo;
+          setLeaveTo(null);
+          if (to) router.push(to);
+        }}
+        title="Bỏ thay đổi chưa lưu?"
+        consequence="Cấu trúc vừa sửa chưa được lưu. Rời màn này thì mọi thay đổi đó mất."
+        confirmLabel="Bỏ thay đổi và rời đi"
+        cancelLabel="Ở lại sửa tiếp"
+      />
+
+      {target.kind === 'group' && (
+        <ConfirmDialog
+          open={deletingGroup}
+          onClose={() => setDeletingGroup(false)}
+          onConfirm={() => void removeGroup()}
+          title={`Xoá nhóm "${target.name}"?`}
+          consequence="Cấu trúc nhóm mất hẳn, không có đường lùi. Chỉ xoá được khi không loại nội dung hay nhóm nào còn dùng nó."
+          confirmLabel="Xoá vĩnh viễn"
+          typeToConfirm={target.key}
+          busy={busy}
+        >
+          {deleteError && (
+            <p role="alert" className={ui.error}>
+              {deleteError}
+            </p>
+          )}
+        </ConfirmDialog>
+      )}
 
       {parseWarning && (
         <Note tone="danger" role="alert">
@@ -821,7 +939,11 @@ export function SchemaEditor({
             onRemove={removeField}
             groupOptions={groupOptionsForPicker}
             typeOptions={typeOptions}
-            taxonomies={target.kind === 'type' ? taxonomies ?? [] : []}
+            taxonomies={
+              target.kind === 'type' && field
+                ? (taxonomies ?? []).filter((t) => field.t !== 'taxonomy' || inPool(fields, field, t.fieldKey))
+                : []
+            }
             otherFields={fields.filter((_, i) => i !== selected)}
             groups={groups ?? {}}
             seoOnSite={target.kind === 'type' ? target.seoOnSite : true}
@@ -1103,6 +1225,15 @@ function FieldEditor({
           <Checks>
             <Check checked={!!field.required} onChange={(v) => set({ required: v })} label="Bắt buộc" />
             <Check checked={!!field.multiple} onChange={(v) => set({ multiple: v })} label="Cho chọn nhiều danh mục" />
+            {/*
+              Vai trò (17/11/2026). Tag là nhãn trên thẻ tin (khoá ảo `tag`), KHÔNG vào dải
+              danh mục và không là "danh mục" của bài. Mỗi field có danh sách mục riêng.
+            */}
+            <Check
+              checked={field.role === 'tag'}
+              onChange={(v) => set({ role: v ? 'tag' : undefined })}
+              label="Dùng làm Tag (nhãn trên thẻ, không vào dải danh mục)"
+            />
           </Checks>
           <Group
             label={`Danh mục của loại này (${taxonomies.length})`}

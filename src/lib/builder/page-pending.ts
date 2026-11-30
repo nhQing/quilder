@@ -3,17 +3,21 @@ import 'server-only';
 /**
  * Đọc DB một lần cho câu hỏi "trang nào publish thì site đổi" — nguồn chung của danh sách
  * Trang (`listPages`), banner việc treo (`pendingWork`) và tool MCP `get_draft_diff`
- * (`draftDiff`). Phép tính nằm ở `unpublished.ts` (thuần, có test); file này chỉ nạp dữ
- * liệu đúng như `/api/publish` sẽ nạp lúc publish.
+ * (`draftDiff`).
  *
- * Ba chỗ trước đây tự hỏi DB theo ba cách và trả lời ba kiểu khác nhau — xem docblock
- * của `unpublished.ts` cho hai lỗi đã xảy ra vì vậy.
+ * Hai phép tính: cây node so theo NỘI DUNG (`unpublished.ts`), bản dịch và component đếm
+ * bằng `lib/publish/pending-extra.ts` — cùng phép đếm với nút Publish trong editor
+ * (`pendingExtras` ở `queries.ts`). Nạp gộp cho mọi trang thay vì từng trang: N trang =
+ * 3N lượt đọc ở mỗi lần mở trang chủ builder.
  */
 
 import { prisma } from '@/lib/db';
 import { migrateDoc } from '@/lib/doc/migrate';
 import type { Doc } from '@/lib/doc/types';
-import { publishImpact, type PublishImpact, type TranslationRowLite } from './unpublished';
+import { getLocales } from '@/lib/i18n/queries';
+import { countComponentDrift, countTranslationDrift, type DraftTranslationRow } from '@/lib/publish/pending-extra';
+import { componentIdsIn } from '@/lib/render/components';
+import { publishImpact, type PublishImpact } from './unpublished';
 
 export interface PageState {
   page: { id: string; slug: string; title: string; draftVersionId: string };
@@ -43,41 +47,70 @@ export async function loadPageStates(pageId?: string): Promise<PageState[]> {
   });
   if (!pages.length) return [];
 
-  const live = new Map<string, { versionId: string; doc: unknown; seq: number }>();
-  let snapshot: unknown = null;
+  const docs = new Map(pages.map((p) => [p.id, migrateDoc(p.draftVersion!.doc)]));
+  const live = new Map<string, { versionId: string; doc: Doc; seq: number }>();
+  const extras = new Map<string, { translations: number; components: number }>();
+
+  // Chưa có release nào thì không có mốc để so — giống `pendingExtras`, bản dịch/component = 0.
   if (site.activeReleaseId) {
-    const [entries, release] = await Promise.all([
+    const localeCodes = (await getLocales()).filter((l) => !l.isDefault).map((l) => l.code);
+    const compIds = [...new Set([...docs.values()].flatMap((d) => componentIdsIn(d)))];
+    const [entries, release, rows, presets] = await Promise.all([
       prisma.releaseEntry.findMany({
         where: { releaseId: site.activeReleaseId, pageId: { in: pages.map((p) => p.id) } },
         select: { pageId: true, versionId: true, version: { select: { doc: true, seq: true } } },
       }),
-      prisma.release.findUnique({ where: { id: site.activeReleaseId }, select: { translations: true } }),
+      prisma.release.findUnique({
+        where: { id: site.activeReleaseId },
+        select: { translations: true, components: true },
+      }),
+      localeCodes.length
+        ? prisma.translation.findMany({
+            where: { pageId: { in: pages.map((p) => p.id) }, locale: { in: localeCodes } },
+            select: { pageId: true, locale: true, nodeId: true, field: true, value: true },
+          })
+        : Promise.resolve([]),
+      compIds.length
+        ? prisma.preset.findMany({ where: { id: { in: compIds } }, select: { id: true, tree: true } })
+        : Promise.resolve([]),
     ]);
-    for (const e of entries) live.set(e.pageId, { versionId: e.versionId, doc: e.version.doc, seq: e.version.seq });
-    snapshot = release?.translations ?? null;
-  }
 
-  // Cùng bộ lọc với `/api/publish`: chỉ ngôn ngữ đang bật mới vào ảnh chụp.
-  const rows = await prisma.translation.findMany({
-    where: { pageId: { in: pages.map((p) => p.id) }, loc: { enabled: true } },
-    select: { pageId: true, locale: true, nodeId: true, field: true, value: true },
-  });
-  const rowsByPage = new Map<string, TranslationRowLite[]>();
-  for (const r of rows) {
-    const list = rowsByPage.get(r.pageId) ?? [];
-    list.push({ locale: r.locale, nodeId: r.nodeId, field: r.field, value: r.value });
-    rowsByPage.set(r.pageId, list);
+    for (const e of entries) {
+      live.set(e.pageId, { versionId: e.versionId, doc: migrateDoc(e.version.doc), seq: e.version.seq });
+    }
+    const byPage = new Map<string, DraftTranslationRow[]>();
+    for (const r of rows) {
+      const list = byPage.get(r.pageId) ?? [];
+      list.push(r);
+      byPage.set(r.pageId, list);
+    }
+    const presetById = new Map(presets.map((x) => [x.id, x]));
+    for (const p of pages) {
+      const doc = docs.get(p.id)!;
+      extras.set(p.id, {
+        translations: countTranslationDrift(
+          byPage.get(p.id) ?? [], release?.translations, p.id, localeCodes, new Set(Object.keys(doc.nodes)),
+        ),
+        components: countComponentDrift(
+          componentIdsIn(doc).flatMap((id) => presetById.get(id) ?? []),
+          release?.components,
+        ),
+      });
+    }
   }
 
   return pages.map((p) => {
-    const draft = { versionId: p.draftVersionId!, doc: migrateDoc(p.draftVersion!.doc), seq: p.draftVersion!.seq };
-    const onSite = live.get(p.id);
-    const liveState = onSite ? { versionId: onSite.versionId, doc: migrateDoc(onSite.doc), seq: onSite.seq } : null;
+    const draft = { versionId: p.draftVersionId!, doc: docs.get(p.id)!, seq: p.draftVersion!.seq };
+    const liveState = live.get(p.id) ?? null;
     return {
       page: { id: p.id, slug: p.slug, title: p.title, draftVersionId: p.draftVersionId! },
       live: liveState,
       draft,
-      impact: publishImpact({ live: liveState, draft, snapshot, rows: rowsByPage.get(p.id) ?? [] }),
+      impact: publishImpact({
+        live: liveState,
+        draft,
+        extra: extras.get(p.id) ?? { translations: 0, components: 0 },
+      }),
     };
   });
 }

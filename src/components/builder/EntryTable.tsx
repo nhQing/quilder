@@ -22,13 +22,25 @@ import { useRouter, useSearchParams } from 'next/navigation';
 
 import type { AdminEntryRow } from '@/lib/collections/admin-queries';
 import { bulkTargets } from '@/lib/collections/bulk-status';
+import { ENTRY_SORT_LABEL, ENTRY_SORTS, isEntrySort, type EntrySort } from '@/lib/collections/entry-sort';
+import {
+  columnsCookie,
+  defaultColumnIds,
+  formatCell,
+  serializeColumnIds,
+  type EntryColumn,
+  type EntryImage,
+} from '@/lib/collections/entry-columns';
+import { serializeFilter, type FilterCond, type FilterField } from '@/lib/collections/entry-filters';
 import { cn } from '@/lib/builder/cn';
 import { focusRing, ui, type Tone } from '@/lib/builder/ui';
 
+import { ImageThumb } from './asset/AssetThumb';
+import { FilterButton, FilterChips } from './EntryFilters';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
 import { Checkbox, SearchField, SelectField } from './ui/Field';
-import { ConfirmDialog } from './ui/Overlay';
+import { ConfirmDialog, Popover } from './ui/Overlay';
 import { EmptyState } from './ui/Page';
 import { Tabs, type TabItem } from './ui/Tabs';
 
@@ -62,6 +74,106 @@ const DATE = new Intl.DateTimeFormat('vi-VN', {
   day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
 });
 
+/** Bề rộng / căn lề của tiêu đề cột theo loại cột. */
+const HEAD_CLASS: Record<EntryColumn['kind'], string> = {
+  taxonomy: 'w-40',
+  field: 'w-36',
+  status: 'w-32',
+  locale: 'w-14 text-center',
+  created: 'w-36 text-right',
+  updated: 'w-40 text-right',
+};
+
+/** Một ô của bảng theo loại cột. */
+function Cell({
+  col,
+  row,
+  now,
+  firstTaxonomyField,
+}: {
+  col: EntryColumn;
+  row: AdminEntryRow;
+  now: number;
+  firstTaxonomyField: string | null;
+}) {
+  switch (col.kind) {
+    case 'taxonomy': {
+      const names = row.taxonomies
+        .filter((t) => (t.fieldKey ?? firstTaxonomyField) === col.fieldKey)
+        .map((t) => t.name);
+      return <td className={cn(ui.td, 'text-shell-muted')}>{names.length ? names.join(', ') : '—'}</td>;
+    }
+    case 'field':
+      return (
+        <td className={cn(ui.td, 'text-shell-muted', col.field.t === 'number' && 'tabular-nums')}>
+          <span className="line-clamp-2 break-words">{formatCell(col.field, row.fields[col.field.key])}</span>
+        </td>
+      );
+    case 'status': {
+      const st = rowStatus(row, now);
+      return (
+        <td className={ui.td}>
+          <Badge tone={st.tone} dot={st.tone === 'ok'}>
+            {st.label}
+          </Badge>
+          {st.label === 'hẹn giờ' && row.publishedAt && (
+            <div className="mt-1 text-mini text-shell-muted tabular-nums">{DATE.format(row.publishedAt)}</div>
+          )}
+        </td>
+      );
+    }
+    case 'locale': {
+      const look = LOCALE_LOOK[localeState(row.locales[col.code] ?? { translated: 0, total: 0 })];
+      return (
+        <td className={cn(ui.td, 'text-center', look.cls)} title={look.title}>
+          <span aria-hidden>{look.mark}</span>
+          <span className="sr-only">{look.title}</span>
+        </td>
+      );
+    }
+    case 'created':
+      return (
+        <td className={cn(ui.td, 'text-right text-shell-muted tabular-nums')}>{DATE.format(row.createdAt)}</td>
+      );
+    case 'updated':
+      return (
+        <td className={cn(ui.td, 'text-right text-shell-muted tabular-nums')}>
+          {DATE.format(row.updatedAt)}
+          <div className="font-shell-mono text-mini">{row.updatedBy}</div>
+        </td>
+      );
+  }
+}
+
+/**
+ * Ảnh tròn 32px của một hàng, như bảng của Strapi (23/11/2026 — trước đó vuông 48px làm
+ * hàng cao gấp rưỡi). Cắt `cover` vì khung cố định — ảnh bìa ngang mà `contain` thì thành
+ * một dải mỏng không nhận ra được gì. Thu nhỏ qua optimizer (`thumb`), không tải file gốc.
+ */
+function RowImage({ image }: { image: EntryImage | undefined }) {
+  if (!image) {
+    return (
+      <span
+        aria-label="Chưa có ảnh"
+        className="grid size-8 place-items-center rounded-full border border-dashed border-shell-line text-mini text-shell-muted"
+      >
+        —
+      </span>
+    );
+  }
+  return (
+    <ImageThumb
+      url={image.url}
+      mime={image.mime}
+      alt={image.alt}
+      fit="cover"
+      thumb={32}
+      lazy
+      className="size-8 rounded-full border border-shell-line bg-shell-raised"
+    />
+  );
+}
+
 export function EntryTable(props: {
   typeKey: string;
   typeName: string;
@@ -69,9 +181,26 @@ export function EntryTable(props: {
   total: number;
   counts: { all: number; published: number; draft: number; scheduled: number; archived: number };
   taxonomies: { id: string; key: string; name: string; parentId: string | null }[];
+  /** Mọi cột chọn được và cột đang hiện — xem `entry-columns.ts`. */
+  columns: EntryColumn[];
+  visibleColumns: string[];
+  /**
+   * Ảnh của từng hàng theo id bài. `undefined` = loại không có field ảnh, nên không có
+   * cột "Ảnh"; có object mà thiếu khoá = bài đó chưa có ảnh.
+   */
+  images?: Record<string, EntryImage>;
+  /** Field taxonomy đầu tiên: mục có `fieldKey` null thuộc về nó. */
+  firstTaxonomyField: string | null;
   page: number;
   pageSize: number;
   filter: { status: string; taxonomy: string; q: string };
+  /** Thứ tự đang dùng — lựa chọn đã lưu của tài khoản (xem `entry-sort.ts`). */
+  sort: EntrySort;
+  /** Được xoá hẳn bài đã lưu trữ không — chỉ Quản trị (`canPurgeContent`, 23/11/2026). */
+  canPurge: boolean;
+  /** Thứ lọc được và điều kiện đang áp — xem `entry-filters.ts`. */
+  filterFields: FilterField[];
+  filters: FilterCond[];
 }) {
   const router = useRouter();
   const sp = useSearchParams();
@@ -79,11 +208,25 @@ export function EntryTable(props: {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [q, setQ] = useState(props.filter.q);
   const [busy, setBusy] = useState(false);
+  const [sortError, setSortError] = useState<string | null>(null);
   /** Bài đang chờ xác nhận xoá hẳn. */
   const [purging, setPurging] = useState<{ id: string; title: string } | null>(null);
 
+  const [shown, setShown] = useState<string[]>(props.visibleColumns);
+
   const now = Date.now();
-  const locales = Object.keys(props.rows[0]?.locales ?? {});
+  const cols = props.columns.filter((c) => shown.includes(c.id));
+
+  /**
+   * Bật/tắt một cột. Ghi cookie để lần sau server render đúng ngay; không tải lại
+   * trang — dữ liệu của mọi cột chọn được đã có sẵn trong hàng.
+   */
+  function setColumns(ids: string[]) {
+    const ordered = props.columns.filter((c) => ids.includes(c.id)).map((c) => c.id);
+    setShown(ordered);
+    document.cookie =
+      `${columnsCookie(props.typeKey)}=${serializeColumnIds(ordered)}; path=/builder; max-age=31536000; samesite=lax`;
+  }
   const pageCount = Math.max(1, Math.ceil(props.total / props.pageSize));
   const archivedView = props.filter.status === 'archived';
 
@@ -97,6 +240,46 @@ export function EntryTable(props: {
     // bảng trống mà không có lý do nhìn thấy được.
     if (!('page' in patch)) next.delete('page');
     start(() => router.push(`/builder/content/${props.typeKey}?${next.toString()}`));
+  }
+
+  /** Thay toàn bộ điều kiện lọc nâng cao — mỗi điều kiện một tham số `f`. Về trang 1. */
+  function setFilters(next: FilterCond[]) {
+    const params = new URLSearchParams(sp.toString());
+    params.delete('f');
+    for (const c of next) params.append('f', serializeFilter(c));
+    params.delete('page');
+    const qs = params.toString();
+    start(() => router.push(`/builder/content/${props.typeKey}${qs ? `?${qs}` : ''}`));
+  }
+
+  /**
+   * Đổi thứ tự: LƯU vào tài khoản rồi mới tải lại, không đi qua URL như bộ lọc.
+   *
+   * Thứ tự là thói quen của người xem, không phải một bộ lọc để chia sẻ bằng link —
+   * nên nó theo tài khoản sang máy khác, và một link ai đó gửi không âm thầm đổi cách
+   * xem đã lưu của người nhận. Về trang 1 cùng lý do với `go`.
+   */
+  async function changeSort(next: string) {
+    if (!isEntrySort(next) || next === props.sort) return;
+    setBusy(true);
+    setSortError(null);
+    const res = await fetch('/api/auth/me/prefs', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ entrySort: next }),
+    }).catch(() => null);
+    setBusy(false);
+    if (!res?.ok) {
+      setSortError('Không lưu được cách sắp xếp');
+      return;
+    }
+    const params = new URLSearchParams(sp.toString());
+    params.delete('page');
+    const qs = params.toString();
+    start(() => {
+      router.push(`/builder/content/${props.typeKey}${qs ? `?${qs}` : ''}`);
+      router.refresh();
+    });
   }
 
   function toggle(id: string) {
@@ -177,6 +360,7 @@ export function EntryTable(props: {
         />
 
         <div className="ml-auto flex flex-wrap items-center gap-2.5">
+          <FilterButton fields={props.filterFields} active={props.filters} onChange={setFilters} />
           <form
             role="search"
             onSubmit={(e) => {
@@ -222,8 +406,64 @@ export function EntryTable(props: {
               ))}
             </SelectField>
           )}
+
+          <SelectField
+            label="Sắp xếp"
+            hideLabel
+            value={props.sort}
+            disabled={busy || pending}
+            onChange={(e) => void changeSort(e.target.value)}
+            className="w-auto"
+            title="Lưu theo tài khoản của bạn"
+          >
+            {ENTRY_SORTS.map((s) => (
+              <option key={s} value={s}>
+                {ENTRY_SORT_LABEL[s]}
+              </option>
+            ))}
+          </SelectField>
+          {sortError && (
+            <span role="alert" className="text-small text-shell-danger">
+              {sortError}
+            </span>
+          )}
+
+          <Popover
+            label="Chọn cột hiển thị"
+            panelClassName="w-64 p-3"
+            trigger={(p) => (
+              <Button {...p} icon="sliders" title="Chọn cột hiển thị">
+                Cột
+              </Button>
+            )}
+          >
+            <div className="flex flex-col gap-0.5">
+              <span className={cn(ui.eyebrow, 'pb-1')}>Cột hiển thị</span>
+              <span className="text-mini text-shell-muted">Tiêu đề luôn hiện.</span>
+              {props.columns.map((c) => (
+                <Checkbox
+                  key={c.id}
+                  label={c.label}
+                  checked={shown.includes(c.id)}
+                  onChange={(e) =>
+                    setColumns(e.target.checked ? [...shown, c.id] : shown.filter((x) => x !== c.id))
+                  }
+                />
+              ))}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="mt-1.5 self-start"
+                onClick={() => setColumns(defaultColumnIds(props.columns))}
+              >
+                Về mặc định
+              </Button>
+            </div>
+          </Popover>
         </div>
       </div>
+
+      <FilterChips fields={props.filterFields} active={props.filters} onChange={setFilters} />
 
       {/* ── Thao tác hàng loạt: chỉ hiện khi có dòng được chọn ─────── */}
       {picked.size > 0 && !archivedView && (
@@ -283,15 +523,17 @@ export function EntryTable(props: {
                     }
                   />
                 </th>
+                {props.images && (
+                  <th scope="col" className={cn(ui.th, 'w-14')}>
+                    Ảnh
+                  </th>
+                )}
                 <th scope="col" className={ui.th}>Tiêu đề</th>
-                <th scope="col" className={cn(ui.th, 'w-40')}>Danh mục</th>
-                <th scope="col" className={cn(ui.th, 'w-32')}>Trạng thái</th>
-                {locales.map((code) => (
-                  <th key={code} scope="col" className={cn(ui.th, 'w-14 text-center')}>
-                    {code}
+                {cols.map((c) => (
+                  <th key={c.id} scope="col" className={cn(ui.th, HEAD_CLASS[c.kind])}>
+                    {c.label}
                   </th>
                 ))}
-                <th scope="col" className={cn(ui.th, 'w-40 text-right')}>Cập nhật</th>
                 {archivedView && (
                   <th scope="col" className={cn(ui.th, 'text-right')}>
                     Lưu trữ
@@ -301,13 +543,17 @@ export function EntryTable(props: {
             </thead>
             <tbody>
               {props.rows.map((r) => {
-                const st = rowStatus(r, now);
                 const on = picked.has(r.id);
                 return (
                   <tr key={r.id} className={cn(ui.tr, on && 'bg-shell-accent-soft hover:bg-shell-accent-soft')}>
                     <td className={ui.td}>
                       <Checkbox label={`Chọn ${r.title}`} hideLabel checked={on} onChange={() => toggle(r.id)} />
                     </td>
+                    {props.images && (
+                      <td className={ui.td}>
+                        <RowImage image={props.images[r.id]} />
+                      </td>
+                    )}
                     <td className={ui.td}>
                       <div className="flex min-w-0 flex-col gap-0.5">
                         <Link
@@ -322,30 +568,9 @@ export function EntryTable(props: {
                         <span className="font-shell-mono text-mini break-all text-shell-muted">/{r.slug}</span>
                       </div>
                     </td>
-                    <td className={cn(ui.td, 'text-shell-muted')}>
-                      {r.taxonomies.length === 0 ? '—' : r.taxonomies.map((t) => t.name).join(', ')}
-                    </td>
-                    <td className={ui.td}>
-                      <Badge tone={st.tone} dot={st.tone === 'ok'}>
-                        {st.label}
-                      </Badge>
-                      {st.label === 'hẹn giờ' && r.publishedAt && (
-                        <div className="mt-1 text-mini text-shell-muted tabular-nums">{DATE.format(r.publishedAt)}</div>
-                      )}
-                    </td>
-                    {locales.map((code) => {
-                      const look = LOCALE_LOOK[localeState(r.locales[code] ?? { translated: 0, total: 0 })];
-                      return (
-                        <td key={code} className={cn(ui.td, 'text-center', look.cls)} title={look.title}>
-                          <span aria-hidden>{look.mark}</span>
-                          <span className="sr-only">{look.title}</span>
-                        </td>
-                      );
-                    })}
-                    <td className={cn(ui.td, 'text-right text-shell-muted tabular-nums')}>
-                      {DATE.format(r.updatedAt)}
-                      <div className="font-shell-mono text-mini">{r.updatedBy}</div>
-                    </td>
+                    {cols.map((c) => (
+                      <Cell key={c.id} col={c} row={r} now={now} firstTaxonomyField={props.firstTaxonomyField} />
+                    ))}
                     {archivedView && (
                       <td className={cn(ui.td, 'text-right whitespace-nowrap')}>
                         <span className="inline-flex gap-2">
@@ -357,14 +582,23 @@ export function EntryTable(props: {
                           >
                             Khôi phục
                           </Button>
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            disabled={busy}
-                            onClick={() => setPurging({ id: r.id, title: r.title })}
-                          >
-                            Xoá hẳn
-                          </Button>
+                          {props.canPurge ? (
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              disabled={busy}
+                              onClick={() => setPurging({ id: r.id, title: r.title })}
+                            >
+                              Xoá hẳn
+                            </Button>
+                          ) : (
+                            <span
+                              className="self-center text-mini text-shell-muted"
+                              title="Xoá hẳn không lùi được nên chỉ dành cho Quản trị."
+                            >
+                              Chỉ Quản trị xoá hẳn được
+                            </span>
+                          )}
                         </span>
                       </td>
                     )}

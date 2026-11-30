@@ -88,7 +88,10 @@ function mayBeTransparent(mime: string): boolean {
  * đường dẫn khi hai thứ lệch nhau.
  */
 function usedByLabel(asset: AssetItem): string {
-  return asset.usedBy.map((u) => (u.slug ? `/${u.slug}` : 'Trang chủ')).join(', ');
+  // Entry (Kho dữ liệu) không có đường dẫn trang: nói tên loại + tên bài.
+  return asset.usedBy
+    .map((u) => (u.kind === 'entry' ? u.title : u.slug ? `/${u.slug}` : 'Trang chủ'))
+    .join(', ');
 }
 
 /** `2026-10-07T07:32:00Z` → `07/10/2026 14:32` (giờ địa phương, dd/MM/yyyy HH:mm). */
@@ -124,6 +127,7 @@ export function AssetCard({
   onTrashBlocked,
   onRestore,
   onPurge,
+  onReplace,
 }: {
   asset: AssetItem;
   folders: FolderItem[];
@@ -149,6 +153,11 @@ export function AssetCard({
   onRestore?: (id: string) => void;
   /** Thùng rác, chỉ admin: xoá hoàn toàn. Không truyền = không có mục. */
   onPurge?: (id: string) => void;
+  /**
+   * Thay file bằng tay, GIỮ NGUYÊN assetId — mọi chỗ đang dùng ảnh nhận file mới (19/11/2026:
+   * trước đó chỉ Claude thay được, qua `replace_asset`). Không truyền = không có mục.
+   */
+  onReplace?: (id: string) => void;
 }) {
   const info = assetKind(asset.mime, asset.key);
   const ext = extOf(asset.key);
@@ -179,6 +188,9 @@ export function AssetCard({
 
   const menu: MenuEntry[] = [];
   if (!trashed) {
+    if (onReplace) {
+      menu.push({ label: 'Thay file…', icon: 'upload', disabled: busy, onSelect: () => onReplace(asset.id) });
+    }
     menu.push({ label: 'Copy cho Claude', icon: 'copy', onSelect: copyRef });
   }
   if (trashed) {

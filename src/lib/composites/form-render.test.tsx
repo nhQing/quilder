@@ -28,6 +28,39 @@ const html = (over: Partial<Parameters<typeof Form>[0]> = {}) =>
   );
 
 describe('Form — HTML ở server', () => {
+  it('submitWhenValid: nút gửi tắt ngay từ HTML đầu (form trống chưa đủ)', () => {
+    const out = html({ submitWhenValid: true } as Partial<Parameters<typeof Form>[0]>);
+    expect(out).toMatch(/<button[^>]*mm-form__submit[^>]*disabled/);
+    expect(html()).not.toMatch(/<button[^>]*mm-form__submit[^>]*disabled/);
+    // Chỉ NÚT tắt: ô nhập phải gõ được, không thì nút không bao giờ bật (lỗi 18/11/2026).
+    expect(out).not.toMatch(/<(input|textarea|select)(?![^>]*type="hidden")[^>]*\sdisabled/);
+  });
+
+  it('toast: dòng trạng thái chỉ cho trình đọc màn hình, vẫn là vùng live', () => {
+    const out = html({ afterSubmit: 'toast' } as Partial<Parameters<typeof Form>[0]>);
+    expect(out).toContain('mm-form__status mm-form__status--sr');
+    expect(out).toContain('aria-live="polite"');
+  });
+
+  it('toast và submitWhenValid là tham số hợp lệ', () => {
+    const p = params({ afterSubmit: 'toast', submitWhenValid: true });
+    expect(p.afterSubmit).toBe('toast');
+    expect(p.submitWhenValid).toBe(true);
+  });
+
+  it('ô width "half" mang lớp mm-form__row--half; ô thường thì không', () => {
+    const fields = params({
+      fields: [
+        { name: 'phone', kind: 'tel', label: 'SĐT', width: 'half' },
+        { name: 'email', kind: 'email', label: 'Email', width: 'half' },
+        { name: 'company', kind: 'text', label: 'Công ty' },
+      ],
+    }).fields;
+    const out = html({ fields });
+    expect(out.match(/mm-form__row--half/g)).toHaveLength(2);
+    expect(out).toMatch(/class="mm-form__row mm-form__row--text" data-part="field"/);
+  });
+
   it('ô nhập có trong HTML đầu tiên, không chờ JS', () => {
     const out = html();
     expect(out).toContain('<form');
@@ -221,5 +254,30 @@ describe('Form — xem trước hộp thoại trong khung builder (canvasPreview
 
   it('khung builder nhưng không phải dialog: không có khối xem trước', () => {
     expect(html({ ...slots, canvasPreview: true })).not.toContain('mm-form__preview');
+  });
+});
+
+/*
+ * Chữ do CHÍNH form sinh ra (không phải tác giả gõ) phải theo ngôn ngữ trang. Trang /en từng
+ * hiện "Đang gửi…" trên nút khi gửi form đăng ký sự kiện (19/11/2026).
+ */
+describe('Form — chữ của form theo ngôn ngữ trang', () => {
+  it('formChrome: tiếng Anh khi locale khác vi, tiếng Việt khi vi hoặc không có', async () => {
+    const { formChrome } = await import('./Form');
+    expect(formChrome('en').sending).toBe('Sending…');
+    expect(formChrome('vi').sending).toBe('Đang gửi…');
+    expect(formChrome(undefined).sending).toBe('Đang gửi…');
+    for (const v of Object.values(formChrome('en'))) expect(v).not.toMatch(/[ăâđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/i);
+  });
+
+  it('HTML trang /en không mang chữ tiếng Việt của form', () => {
+    const fields = params({
+      fields: [{ name: 'city', kind: 'select', label: 'City', options: [{ value: 'hn', label: 'Hanoi' }] }],
+    }).fields;
+    const out = html({ fields, locale: 'en', afterSubmit: 'dialog' } as Partial<Parameters<typeof Form>[0]>);
+    expect(out).toContain('— Select —');
+    expect(out).toContain('Leave this field empty');
+    expect(out).not.toContain('Chọn');
+    expect(out).not.toContain('Kết quả gửi form');
   });
 });

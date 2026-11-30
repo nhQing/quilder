@@ -10,7 +10,7 @@ import 'server-only';
  *     thấy bản cũ, và người dùng bấm Lưu lần nữa.
  */
 
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
 import { prisma } from '@/lib/db';
 import { validateCollectionSchema, type FieldDef } from './field-def';
@@ -19,6 +19,8 @@ import { seoKeyOf } from './seo';
 import { ACTIVITY_LIMIT, activityLabel, type ActivityPerson, type EntryActivity, type WriterOption } from './entry-activity';
 import { loadGroupTable } from './group-table';
 import { sortedTaxonomies } from './queries';
+import { entrySortOrderBy, type EntrySort } from './entry-sort';
+import type { FilterWhere } from './entry-filter-where';
 
 export interface AdminEntryRow {
   id: string;
@@ -26,10 +28,14 @@ export interface AdminEntryRow {
   title: string;
   status: string;
   publishedAt: Date | null;
+  createdAt: Date;
   updatedAt: Date;
   updatedBy: string;
-  taxonomies: { id: string; name: string }[];
+  /** `fieldKey` null = field taxonomy đầu tiên (xem `taxonomy-fields.ts`). */
+  taxonomies: { id: string; name: string; fieldKey: string | null }[];
   locales: Record<string, { translated: number; total: number }>;
+  /** Giá trị của các field xin qua `EntryFilter.fieldKeys` — cột field của bảng. */
+  fields: Record<string, unknown>;
 }
 
 export interface EntryFilter {
@@ -39,6 +45,16 @@ export interface EntryFilter {
   q?: string;
   /** Chỉ những entry này — bộ chọn `relation` tra tên của bài đã chọn. */
   ids?: string[];
+  /** Field kéo kèm mỗi hàng cho cột field (xem `entry-columns.ts`). Vắng = không kéo. */
+  fieldKeys?: string[];
+  /**
+   * Thứ tự (xem `entry-sort.ts`). Vắng = mới cập nhật trước — thứ tự cũ, giữ cho bộ
+   * chọn "Tin liên quan" và tool AI, vốn cần "bài vừa sửa" lên đầu. Bảng Kho dữ liệu
+   * luôn truyền lựa chọn của tài khoản.
+   */
+  sort?: EntrySort;
+  /** Bộ lọc nâng cao, đã dịch ra truy vấn (`entry-filter-where.ts`). */
+  filters?: FilterWhere;
   page: number;
   pageSize: number;
 }
@@ -102,6 +118,19 @@ export async function listAdminEntries(f: EntryFilter) {
     const found = hits.map((h) => h.id);
     idIn = idIn ? idIn.filter((x) => found.includes(x)) : found;
   }
+  /*
+   * Bộ lọc nâng cao trên field trong `data`: MỘT truy vấn thô ra danh sách id, rồi giao với
+   * kết quả tìm — cùng cách ô tìm làm ở trên. Điều kiện trên cột thật đi thẳng vào `base`,
+   * nên bốn bộ đếm trạng thái cũng đếm theo bộ lọc, như với ô tìm và danh mục.
+   */
+  if (f.filters?.sql.length) {
+    const hits = await prisma.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "Entry"
+      WHERE "typeKey" = ${f.typeKey} AND ${Prisma.join(f.filters.sql, ' AND ')}`;
+    const found = new Set(hits.map((h) => h.id));
+    idIn = idIn ? idIn.filter((x) => found.has(x)) : [...found];
+  }
+  if (f.filters?.and.length) base.AND = f.filters.and;
   if (idIn) base.id = { in: idIn };
 
   /*
@@ -119,13 +148,13 @@ export async function listAdminEntries(f: EntryFilter) {
   const [rows, total, all, published, draft, scheduled, archivedCount, locales] = await Promise.all([
     prisma.entry.findMany({
       where,
-      orderBy: { updatedAt: 'desc' },
+      orderBy: entrySortOrderBy(f.sort ?? 'updated'),
       skip: (f.page - 1) * f.pageSize,
       take: f.pageSize,
       select: {
         id: true, slug: true, data: true, i18n: true, status: true,
-        publishedAt: true, updatedAt: true, updatedBy: true,
-        taxonomies: { select: { taxonomy: { select: { id: true, name: true } } } },
+        publishedAt: true, createdAt: true, updatedAt: true, updatedBy: true,
+        taxonomies: { select: { taxonomy: { select: { id: true, name: true, fieldKey: true } } } },
       },
     }),
     prisma.entry.count({ where }),
@@ -149,12 +178,14 @@ export async function listAdminEntries(f: EntryFilter) {
         title: typeof raw === 'string' && raw.trim() ? raw : '[chưa đặt tiêu đề]',
         status: r.status,
         publishedAt: r.publishedAt,
+        createdAt: r.createdAt,
         updatedAt: r.updatedAt,
         updatedBy: r.updatedBy,
         taxonomies: r.taxonomies.map((t) => t.taxonomy),
         locales: Object.fromEntries(
           locales.map((l) => [l.code, localeCoverage(data, r.i18n, l.code, seoKey)]),
         ),
+        fields: Object.fromEntries((f.fieldKeys ?? []).map((k) => [k, data[k]])),
       };
     }),
     total,
@@ -330,7 +361,7 @@ export async function getTypeShape(typeKey: string) {
   const taxonomies = await prisma.taxonomy.findMany({
     where: { typeKey },
     orderBy: [{ order: 'asc' }, { name: 'asc' }],
-    select: { id: true, key: true, name: true, parentId: true, status: true, i18n: true },
+    select: { id: true, key: true, name: true, parentId: true, status: true, i18n: true, fieldKey: true },
   });
 
   return {

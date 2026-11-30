@@ -40,7 +40,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
 import { cn } from '@/lib/builder/cn';
-import { toSlug } from '@/lib/builder/slug';
+import { ENTRY_SLUG_MAX, toSlug } from '@/lib/builder/slug';
 import { ui } from '@/lib/builder/ui';
 
 import type { FieldDef, GroupTable } from '@/lib/collections/field-def';
@@ -92,7 +92,7 @@ export function EntryForm(props: {
   typeName: string;
   fields: FieldDef[];
   groups: GroupTable;
-  taxonomies: { id: string; key: string; name: string; parentId: string | null }[];
+  taxonomies: { id: string; key: string; name: string; parentId: string | null; fieldKey?: string | null }[];
   locales: { code: string; label: string; isDefault: boolean; enabled: boolean }[];
   entry: {
     id: string; slug: string; data: Record<string, unknown>; i18n: Record<string, unknown>;
@@ -748,7 +748,7 @@ export function EntryForm(props: {
                   typeof data[f.from] === 'string' ? (data[f.from] as string) : '';
                 const typed = typeof data[f.key] === 'string' ? (data[f.key] as string) : '';
                 const current = props.entry?.slug ?? '';
-                const suggestion = toSlug(source);
+                const suggestion = toSlug(source, ENTRY_SLUG_MAX);
 
                 /*
                  * Ba ca, và ô hiện ba thứ khác nhau:
@@ -843,7 +843,17 @@ export function EntryForm(props: {
               })()
             ) : (
               <FieldInput
-                key={f.key}
+                /*
+                 * Khoá theo TAB NGÔN NGỮ, không chỉ theo field (17/11/2026).
+                 *
+                 * Ô soạn HTML (CKEditor) không nhận giá trị mới qua render: nó tự
+                 * `setData` bất đồng bộ sau khi nhận prop. Dùng lại cùng một ô giữa tab
+                 * Bản gốc và tab Tiếng Anh nên có lúc ô vẫn đang chứa bản dịch trong khi
+                 * `onChange` đã trỏ về bản gốc — và lần gõ/lưu sau ghi chữ tiếng Anh vào
+                 * `data.body`, `data.map` của bài tiếng Việt ("The Art of Wealth"). Khoá
+                 * mới cho mỗi tab = ô soạn mới, nạp đúng nội dung của tab đó từ đầu.
+                 */
+                key={`${active ?? ''}:${f.key}`}
                 field={f}
                 path={[f.key]}
                 value={values[f.key]}
@@ -968,6 +978,7 @@ export function EntryForm(props: {
             setTaxonomyIds(ids);
           }}
           hasTaxonomyField={hasTaxonomyField}
+          taxonomyFields={props.fields}
           relationFields={selfRelationFields}
           crossRelationFields={crossRelationFields}
           groups={props.groups}

@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Doc } from '@/lib/doc/types';
-import {
-  docsEqual, hasImpact, nonTextChangedNodes, pendingTranslationKeys, publishImpact, stableStringify,
-} from './unpublished';
+import { docsEqual, hasImpact, nonTextChangedNodes, publishImpact, stableStringify } from './unpublished';
 
 const doc = (nodes: Record<string, unknown>): Doc =>
   ({ rootId: 'root', nodes: { root: { id: 'root', type: 'Section', children: [] }, ...nodes } }) as unknown as Doc;
@@ -11,6 +9,8 @@ const doc = (nodes: Record<string, unknown>): Doc =>
 const text = (id: string, v: string, style: Record<string, unknown> = {}) => ({
   id, type: 'Text', content: [{ t: 'text', v }], style: { base: style }, effects: [], children: [],
 });
+
+const none = { translations: 0, components: 0 };
 
 describe('stableStringify / docsEqual', () => {
   it('bỏ qua thứ tự khoá', () => {
@@ -35,54 +35,31 @@ describe('nonTextChangedNodes', () => {
   });
 });
 
-describe('pendingTranslationKeys — mô phỏng publish từng trang', () => {
-  const draft = doc({ t: text('t', 'Xin chào'), 'i-footer': { id: 'i-footer', type: 'Instance', overrides: {}, style: { base: {} }, effects: [], children: [] } });
-
-  it('bản dịch đã có y hệt trên site → không có gì chờ', () => {
-    const snapshot = { 'en:t:content': [{ t: 'text', v: 'Hello' }] };
-    const rows = [{ locale: 'en', nodeId: 't', field: 'content', value: [{ t: 'text', v: 'Hello' }] }];
-    expect(pendingTranslationKeys(snapshot, rows, draft)).toEqual([]);
-  });
-
-  it('bản dịch sửa ở nháp (kể cả của node trong instance) → chờ publish', () => {
-    const snapshot = { 'en:i-footer/n1:content': [{ t: 'text', v: 'Old' }] };
-    const rows = [{ locale: 'en', nodeId: 'i-footer/n1', field: 'content', value: [{ t: 'text', v: 'New' }] }];
-    expect(pendingTranslationKeys(snapshot, rows, draft)).toEqual(['en:i-footer/n1:content']);
-  });
-
-  it('bản dịch đã xoá ở nháp mà site còn hiện → chờ publish', () => {
-    const snapshot = { 'en:t:content': [{ t: 'text', v: 'Hello' }] };
-    expect(pendingTranslationKeys(snapshot, [], draft)).toEqual(['en:t:content']);
-  });
-
-  it('bản dịch của trang KHÁC trong ảnh chụp không bị tính cho trang này', () => {
-    const snapshot = { 'en:other-node:content': [{ t: 'text', v: 'Other page' }] };
-    expect(pendingTranslationKeys(snapshot, [], draft)).toEqual([]);
-  });
-});
-
 describe('publishImpact', () => {
   const d = doc({ t: text('t', 'A') });
 
-  it('phiên bản khác nhưng nội dung y hệt → KHÔNG cần publish', () => {
+  it('phiên bản khác nhưng nội dung y hệt, không bản dịch/component lệch → KHÔNG cần publish', () => {
     const impact = publishImpact({
-      live: { versionId: 'v1', doc: d }, draft: { versionId: 'v2', doc: doc({ t: text('t', 'A') }) },
-      snapshot: {}, rows: [],
+      live: { versionId: 'v1', doc: d }, draft: { versionId: 'v2', doc: doc({ t: text('t', 'A') }) }, extra: none,
     });
     expect(impact.treeChanged).toBe(false);
     expect(hasImpact(impact)).toBe(false);
   });
 
-  it('cây node y hệt nhưng có bản dịch chưa lên → CẦN publish', () => {
+  it('nội dung đổi → cần publish', () => {
     const impact = publishImpact({
-      live: { versionId: 'v1', doc: d }, draft: { versionId: 'v1', doc: d },
-      snapshot: {}, rows: [{ locale: 'en', nodeId: 't', field: 'content', value: [{ t: 'text', v: 'Hi' }] }],
+      live: { versionId: 'v1', doc: d }, draft: { versionId: 'v2', doc: doc({ t: text('t', 'B') }) }, extra: none,
     });
-    expect(impact.translationKeys).toEqual(['en:t:content']);
     expect(hasImpact(impact)).toBe(true);
   });
 
+  it('cây node y hệt nhưng còn bản dịch hoặc component lệch → CẦN publish', () => {
+    const same = { live: { versionId: 'v1', doc: d }, draft: { versionId: 'v1', doc: d } };
+    expect(hasImpact(publishImpact({ ...same, extra: { translations: 3, components: 0 } }))).toBe(true);
+    expect(hasImpact(publishImpact({ ...same, extra: { translations: 0, components: 1 } }))).toBe(true);
+  });
+
   it('trang chưa từng publish luôn cần publish', () => {
-    expect(hasImpact(publishImpact({ live: null, draft: { versionId: 'v1', doc: d }, snapshot: {}, rows: [] }))).toBe(true);
+    expect(hasImpact(publishImpact({ live: null, draft: { versionId: 'v1', doc: d }, extra: none }))).toBe(true);
   });
 });
