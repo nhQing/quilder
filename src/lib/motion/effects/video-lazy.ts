@@ -17,6 +17,11 @@
  *   5. Tổ tiên mang `data-vis` (lớp do composite xếp chồng quản) thì chỉ phát khi nó
  *      KHÁC "0" — đó là cách khối chương báo một lớp đang bị che khuất. Phải PHẢN
  *      ỨNG (MutationObserver), vì khối chương lật `data-vis` giữa chừng cuộn.
+ *   6. (30/11/2026) `trigger: 'hover'`: thiết bị có chuột thật chỉ phát khi con trỏ ở
+ *      trong khối chứa (tổ tiên gần nhất mang part `hoverPart`, mặc định
+ *      `video-hover`; không có thì là cha trực tiếp của video), rời ra thì DỪNG TẠI
+ *      CHỖ — giữ khung đang dừng, không lộ lại poster. Thiết bị không rê chuột được
+ *      rơi về luật 3 với `threshold`. Quyết định nằm ở `video-lazy-model.ts`.
  *
  * ## Vì sao author đặt autoplay=false, preload='none'
  *
@@ -37,9 +42,10 @@ import { z } from 'zod';
 
 import { BREAKPOINTS } from '@/lib/design/breakpoints';
 
-import { atLeast } from '../capabilities';
+import { atLeast, hasFinePointer, hasHover } from '../capabilities';
 import { onReducedMotionChange, prefersReducedMotion } from '../reduced-motion';
 import { defineEffect } from './types';
+import { canPlay, clampThreshold, inView, observerThresholds, usesHover } from './video-lazy-model';
 
 const paramsSchema = z.object({
   /**
@@ -48,6 +54,15 @@ const paramsSchema = z.object({
    * `lib/design/breakpoints.ts`.
    */
   minWidth: z.enum(BREAKPOINTS).optional(),
+  /**
+   * `view` (mặc định): phát khi vào màn. `hover`: máy có chuột phát khi rê vào khối
+   * chứa, rời ra thì dừng; điện thoại/máy tính bảng rơi về `view` với `threshold`.
+   */
+  trigger: z.enum(['view', 'hover']).optional(),
+  /** Phần video phải nằm trong màn (0–1) mới tính là đang xem. Mặc định 0. */
+  threshold: z.number().min(0).max(1).optional(),
+  /** Vai (part) của khối nhận rê chuột khi `trigger: 'hover'`. Mặc định `video-hover`. */
+  hoverPart: z.string().regex(/^[a-z][a-z0-9-]*$/).optional(),
 });
 
 type Params = z.infer<typeof paramsSchema>;
@@ -61,7 +76,8 @@ export default defineEffect<Params>({
   aiDescription:
     'Video nền chỉ tải và phát khi vào màn hình: không tải gì lúc SSR, dừng khi ra khỏi màn hình hoặc tab ẩn, không bao giờ tải khi người dùng bật giảm chuyển động. Gắn lên node Video; node Video PHẢI đặt autoplay=false, preload="none", muted=true, loop theo ý, và posterAssetId (ảnh tĩnh hiện trước và khi video không phát được). Effect ép muted + playsinline rồi mới play(). ' +
     'Ghi state data-video-lazy-ready khi sẵn sàng và data-playing="true" SAU KHI play() thành công. CSS mặc định: khi ready, video opacity 0 → 1 (0.9s linear, chỉnh qua --video-lazy-dur) lúc playing — nên phải có ảnh tĩnh nằm DƯỚI video (node Image anh em, hoặc nền của khung cha) để lộ ra trong lúc chờ. ' +
-    'Tham số minWidth (khoá breakpoint, ví dụ "sm" = 768px): dưới bề rộng đó không bao giờ tải — dùng cho video nền chỉ dành cho desktop. Nếu video nằm trong một lớp mà composite đánh dấu bằng data-vis (tổ tiên có data-vis) thì chỉ phát khi lớp đó đang hiện.',
+    'Tham số minWidth (khoá breakpoint, ví dụ "sm" = 768px): dưới bề rộng đó không bao giờ tải — dùng cho video nền chỉ dành cho desktop. Nếu video nằm trong một lớp mà composite đánh dấu bằng data-vis (tổ tiên có data-vis) thì chỉ phát khi lớp đó đang hiện. ' +
+    'trigger "hover": máy có chuột chỉ phát khi rê vào khối chứa — tổ tiên gần nhất mang part hoverPart (mặc định "video-hover", đặt bằng setProps part lên thẻ), không có thì là cha trực tiếp của video — rời ra thì dừng tại khung đang chạy; điện thoại/máy tính bảng tự phát khi vào màn theo threshold. threshold (0–1, mặc định 0): phần video phải nằm trong màn mới phát — ví dụ 0.5 = một nửa.',
   appliesTo: ['Video'],
   runtimeCost: 'medium',
   statesWritten: ['playing', 'video-lazy-ready'],
@@ -75,6 +91,15 @@ export default defineEffect<Params>({
     let visible = false;
     let cancelled = false;
     let reduced = prefersReducedMotion();
+    let hovered = false;
+
+    const threshold = clampThreshold(params.threshold);
+    // Luật 6. Đọc năng lực MỘT lần lúc init: thiết bị không đổi giữa phiên theo cách
+    // đáng kể, và đổi chế độ giữa chừng sẽ để lại listener mồ côi.
+    const hoverMode = usesHover(params.trigger, hasHover() && hasFinePointer());
+    const hoverEl: Element | null = hoverMode
+      ? (video.closest(`[data-part~="${params.hoverPart ?? 'video-hover'}"]`) ?? video.parentElement)
+      : null;
 
     /** Luật 4. `minWidth` là khoá breakpoint; `atLeast('base')` luôn đúng. */
     const wideEnough = () => !params.minWidth || atLeast(params.minWidth);
@@ -83,9 +108,14 @@ export default defineEffect<Params>({
     const gate = video.closest('[data-vis]');
     const ungated = () => !gate || gate.getAttribute('data-vis') !== '0';
 
+    const allowed = () =>
+      canPlay({
+        cancelled, reduced, visible, documentHidden: document.hidden,
+        wideEnough: wideEnough(), ungated: ungated(), hoverMode, hovered,
+      });
+
     const start = () => {
-      if (cancelled || reduced || !visible || document.hidden) return;
-      if (!wideEnough() || !ungated()) return;
+      if (!allowed()) return;
 
       // Autoplay policy: chỉ video MUTED + playsinline mới được tự phát. Đặt
       // bằng thuộc tính DOM chứ không bằng attribute (React không phát `muted`
@@ -98,7 +128,7 @@ export default defineEffect<Params>({
         .then(() => {
           // Chỉ đến lúc này mới có gì để xem. Kiểm lại: tab/lớp có thể đã bị ẩn
           // trong lúc promise còn bay.
-          if (cancelled || reduced || document.hidden || !visible || !ungated()) {
+          if (!allowed()) {
             video.pause();
             return;
           }
@@ -119,13 +149,26 @@ export default defineEffect<Params>({
 
     const io = new IntersectionObserver(
       ([entry]) => {
-        visible = entry?.isIntersecting ?? false;
+        visible = entry ? inView(entry, threshold) : false;
         if (visible) start();
         else stop();
       },
-      { rootMargin: '0px', threshold: 0 },
+      { rootMargin: '0px', threshold: observerThresholds(threshold) },
     );
     io.observe(video);
+
+    // Luật 6: rê vào thì chạy, rời ra thì dừng tại chỗ (không gỡ `data-playing`, nên
+    // khung đang dừng ở lại thay vì lộ poster — đúng như prototype).
+    const onEnter = () => {
+      hovered = true;
+      start();
+    };
+    const onLeave = () => {
+      hovered = false;
+      stop();
+    };
+    hoverEl?.addEventListener('pointerenter', onEnter);
+    hoverEl?.addEventListener('pointerleave', onLeave);
 
     const onVisibility = () => {
       if (document.hidden) stop();
@@ -170,6 +213,8 @@ export default defineEffect<Params>({
       cancelled = true;
       delete video.dataset.videoLazyReady;
       document.removeEventListener('visibilitychange', onVisibility);
+      hoverEl?.removeEventListener('pointerenter', onEnter);
+      hoverEl?.removeEventListener('pointerleave', onLeave);
       if (params.minWidth) window.removeEventListener('resize', onResize);
       window.clearTimeout(resizeTimer);
       gateObserver?.disconnect();
