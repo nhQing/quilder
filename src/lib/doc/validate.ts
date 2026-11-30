@@ -27,7 +27,7 @@ import { isKnownEffect, loadEffect } from '@/lib/motion/effects/registry';
 import type { AnyEffectModule } from '@/lib/motion/effects/types';
 import { stylePathsForProperty } from '@/lib/builder/style-css-map';
 import { sanitizeCustomCss } from '@/lib/render/sanitize-css';
-import { AI_CSS_ALLOWLIST, CSS_ESCAPE_HINT, cssPropertiesIn } from './ai-css-allowlist';
+import { CSS_ESCAPE_HINT, cssPropertiesIn } from './ai-css-allowlist';
 import { expandPreset, loadEffectPresets } from './effect-presets';
 import { readEndpointTable } from './endpoint-table';
 import type { Actor } from './validate-types';
@@ -198,8 +198,8 @@ function collectTokens(value: unknown, out: Set<string> = new Set()): Set<string
 // theo Prisma. Re-export để mọi chỗ đang import từ đây vẫn chạy.
 export type { Actor } from './validate-types';
 
-// Allowlist property cho AI đã chuyển sang `./ai-css-allowlist` — nó thuần, còn
-// file này khai `server-only` và import prisma. Xem docblock ở đó.
+// Bảng gợi ý ô có kiểu cho customCss nằm ở `./ai-css-allowlist` — nó thuần, còn
+// file này khai `server-only` và import prisma. Từ 30/11/2026 AI không còn bị allowlist.
 
 /* ── Luật cho `repeat` ────────────────────────────────────────────────── */
 
@@ -999,31 +999,27 @@ export async function validateOps(
           add('css-escape', "customCss chứa '<' — có thể thoát khỏi thẻ style.");
         }
         if (actor === 'ai' && op.css) {
-          const bad = [...new Set(cssPropertiesIn(op.css).filter((p) => !AI_CSS_ALLOWLIST.has(p)))];
-          if (bad.length) {
-            /*
-             * Câu từ chối phải chỉ ĐƯỜNG, không chỉ nói "không được".
-             *
-             * Bản trước nói "dùng thuộc tính có kiểu (setStyle)" và để người đọc
-             * tự đi tìm khoá nào. Với `color` thì khoá đó là `typography.color`,
-             * và một agent chỉ có MCP không có cách nào suy ra được — nó sẽ đoán,
-             * và `fill.color`/`text.color` đều bị từ chối là unrecognized key.
-             */
-            const hint = bad
-              .map((p) => {
-                const paths = CSS_ESCAPE_HINT[p]
-                  ? [CSS_ESCAPE_HINT[p]!]
-                  : stylePathsForProperty(p);
-                return paths.length ? `${p} → setStyle ${paths.join(' | ')}` : null;
-              })
-              .filter(Boolean);
-
-            add(
-              'css-not-allowed',
-              `AI không được dùng property: ${bad.join(', ')}. ` +
-                (hint.length
-                  ? `Đường có kiểu: ${hint.join('; ')}.`
-                  : 'Dùng thuộc tính có kiểu (setStyle) thay vì CSS thô.'),
+          /*
+           * Từ 30/11/2026 AI ghi customCss theo CÙNG luật với người gõ trong Inspector —
+           * không còn allowlist property. Lý do: các node clone từ site thật mang sẵn
+           * customCss do người viết (biến `--mm-*`, `padding-inline`…), và allowlist
+           * khiến mọi chỉnh sửa ở đó phải nhờ người gõ tay từng dòng. Thứ bảo vệ site
+           * vẫn còn nguyên: chặn `<` ở trên, `sanitizeCustomCss` lúc render (gỡ
+           * @keyframes/@import, đổi position: fixed…), và khoá `locked` cho vùng pháp lý.
+           *
+           * Còn lại là GỢI Ý, không chặn: property có ô có kiểu tương đương thì nói ô nào,
+           * để agent ưu tiên style có kiểu khi node chưa có customCss của người viết.
+           */
+          const hint = [...new Set(cssPropertiesIn(op.css))]
+            .map((p) => {
+              const paths = CSS_ESCAPE_HINT[p] ? [CSS_ESCAPE_HINT[p]!] : stylePathsForProperty(p);
+              return paths.length ? `${p} → setStyle ${paths.join(' | ')}` : null;
+            })
+            .filter(Boolean);
+          if (hint.length) {
+            warn(
+              'css-typed-alternative',
+              `Đã ghi. Có ô có kiểu tương đương (inspector sửa được bằng tay): ${hint.join('; ')}.`,
             );
           }
 

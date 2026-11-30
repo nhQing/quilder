@@ -24,8 +24,8 @@ import { z } from 'zod';
  *
  * ## Cái gì được suy ra, cái gì viết tay
  *
- * Danh sách node type, cờ lá, danh sách composite và allowlist CSS đều IMPORT từ
- * nguồn thật, nên thêm một node type hay sửa allowlist là tool này đổi theo mà
+ * Danh sách node type, cờ lá và danh sách composite đều IMPORT từ
+ * nguồn thật, nên thêm một node type hay composite là tool này đổi theo mà
  * không ai phải nhớ. Chỉ phần `required` và `note` là viết tay — và
  * `schema-tools.test.ts` canh cho mỗi node type trong `NODE_TYPES` có đúng một
  * mục ở đây, để một type mới không lặng lẽ thiếu tài liệu.
@@ -33,7 +33,6 @@ import { z } from 'zod';
 
 import { compositeCatalog, STYLE_PARTS } from '@/lib/composites/registry';
 import { BREAKPOINT_PX, type Breakpoint } from '@/lib/design/breakpoints';
-import { AI_CSS_ALLOWLIST } from '@/lib/doc/ai-css-allowlist';
 import { NODE_TYPES, isLeafType, type NodeType } from '@/lib/doc/types';
 import { styleShape } from '@/lib/doc/style-shape';
 
@@ -123,7 +122,7 @@ const nodeSchema: ToolDef = {
   title: 'Hình dạng node',
   description:
     'Field bắt buộc của từng node type, hình dạng RichText, danh sách composite, ' +
-    'allowlist CSS áp cho AI, và những cái bẫy hỏng-im-lặng.\n\n' +
+    'luật customCss cho AI, và những cái bẫy hỏng-im-lặng.\n\n' +
     'Đọc tool này TRƯỚC khi dùng op insertNode lần đầu trong một phiên. Nó thay ' +
     'cho việc "đọc get_node một node tương tự" — thứ không làm được trên trang trắng.',
   input: z.object({
@@ -161,7 +160,7 @@ const nodeSchema: ToolDef = {
           htmlId: 'đích của #anchor, phải duy nhất trong trang',
           render: 'boolean — false thì KHÔNG render node (và cả cây con) ra HTML, ở mọi bề rộng. Ẩn theo màn hình thì dùng style.<bp>.layout.display.',
           a11y: '{ role?, label?, labelledBy? }',
-          customCss: 'lối thoát cuối, tự scope về [data-n="<id>"] (node trong component: [data-c][data-cn]). Xem aiCssAllowlist',
+          customCss: 'tự scope về [data-n="<id>"] (node trong component: [data-c][data-cn]). Ghi được mọi property — xem customCssRules',
           locked: '{ reason, lockedBy, lockedAt } — vùng AI KHÔNG được sửa',
         },
       },
@@ -238,13 +237,15 @@ const nodeSchema: ToolDef = {
       // Lõi + composite của gói dự án đang chạy.
       composites: compositeCatalog().map(({ key, implemented, about }) => ({ key, implemented, about })),
 
-      aiCssAllowlist: {
-        properties: [...AI_CSS_ALLOWLIST].sort(),
+      customCssRules: {
         note:
-          'customCss ghi bởi AI (actor:"ai") CHỈ được dùng những property này. ' +
-          'Mọi thứ liên quan bố cục — position, display, width, height, margin, ' +
-          'background, border-color, content — phải đi qua setStyle để inspector ' +
-          'còn sửa được bằng tay. Người gõ trong Inspector KHÔNG bị giới hạn này.',
+          'customCss ghi bởi AI theo CÙNG luật với người gõ trong Inspector (từ 30/11/2026): ' +
+          'mọi property đều ghi được, kể cả biến --*, padding, display… — dùng nó để sửa ' +
+          'customCss do người viết sẵn trên node clone. Gửi setCustomCss là THAY CẢ chuỗi: ' +
+          'đọc get_node trước rồi sửa đúng dòng cần sửa, giữ nguyên phần còn lại. Node ' +
+          'chưa có customCss thì vẫn ưu tiên setStyle (inspector sửa được bằng tay); ' +
+          'apply_ops trả cảnh báo css-typed-alternative khi có ô có kiểu tương đương. ' +
+          "Bị chặn: ký tự '<' và node locked.",
         atRules:
           'Chỉ @media, @supports, @container, @layer được giữ. @font-face, @keyframes ' +
           'và @import bị GỠ cùng nội dung bên trong, không báo lỗi.',

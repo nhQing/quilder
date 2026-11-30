@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import { NODE_TYPES } from '@/lib/doc/types';
-import { AI_CSS_ALLOWLIST } from '@/lib/doc/ai-css-allowlist';
 
 import { STYLE_PARTS } from '@/lib/composites/registry';
 import { SCHEMA_TOOLS } from './schema-tools';
@@ -20,7 +19,8 @@ const tool = SCHEMA_TOOLS.find((t) => t.name === 'get_node_schema')!;
 async function output() {
   return (await tool.run({} as never, {} as never)) as {
     nodeTypes: { type: string; required: Record<string, string> }[];
-    aiCssAllowlist: { properties: string[] };
+    customCssRules: { note: string };
+    aiCssAllowlist?: unknown;
     composites: { key: string; implemented: boolean }[];
     traps: string[];
   };
@@ -44,9 +44,10 @@ describe('get_node_schema', () => {
     }
   });
 
-  it('allowlist CSS phát ra khớp nguyên văn nguồn thật', async () => {
+  it('không còn phát allowlist CSS cho AI — chỉ phát luật customCss (30/11/2026)', async () => {
     const out = await output();
-    expect(out.aiCssAllowlist.properties).toEqual([...AI_CSS_ALLOWLIST].sort());
+    expect(out.aiCssAllowlist).toBeUndefined();
+    expect(out.customCssRules.note).toMatch(/mọi property/);
   });
 
   it('lọc được theo một type', async () => {
