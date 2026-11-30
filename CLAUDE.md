@@ -26,9 +26,15 @@
   `UNION_KEYS` của `src/lib/doc/ops.ts`) — luôn gửi đủ cả nhóm khi có `clamp`.
 - Site đặt `text-wrap: balance` cho h1–h3, maimoney.com thì không → tiêu đề xuống dòng sớm.
   Đặt `typography.wrap` = `"pretty"` (hoặc `"normal"`, phát `text-wrap: wrap`).
-- `customCss` của AI chỉ nhận allowlist (`src/lib/doc/ai-css-allowlist.ts`). Node có
-  customCss do người viết chứa thuộc tính ngoài allowlist thì AI không ghi đè được: dùng style
-  có kiểu, `transform`/`opacity`, hoặc selector từ node cha (`&&& > button:disabled {…}`).
+- `customCss` của AI ghi được MỌI property (từ 30/11/2026, bỏ allowlist) — kể cả biến `--mm-*`,
+  `padding-inline` trong customCss do người viết của node clone. `setCustomCss` thay CẢ chuỗi:
+  `get_node` trước, sửa đúng dòng, giữ phần còn lại. Node chưa có customCss thì vẫn ưu tiên
+  style có kiểu (cảnh báo `css-typed-alternative` chỉ ô tương đương). Còn chặn: `<`, node `locked`.
+  Builder đang chạy bản cũ hơn thì vẫn còn allowlist cho tới khi deploy.
+- Nhãn "cần publish" / `get_draft_diff` (từ 30/11/2026): tính theo việc publish có đổi site
+  không — cây node khác về NỘI DUNG, hoặc bản dịch của trang chưa lên (`styleChangedTotal`,
+  `translationsChanged`). Bản dịch chỉ lên khi publish CHÍNH trang đó; component lên ở mọi lần
+  publish. Ghi bản dịch cho Instance dùng chung (footer) phải ghi ở TỪNG trang.
 - Button không có con: icon/mũi tên làm bằng `fill.image` (SVG vẽ sẵn trong khung đúng tỉ
   lệ nút), nút có ảnh bên trong thì dựng Stack + nút "link-cover" phủ kín.
 - `layout.display` nhận họ table (`table`, `table-header-group`, `table-row-group`,
@@ -44,6 +50,10 @@
 - Dải trượt: effect `slider` (part viewport/track/slide/prev/next). Mũi tên của maimoney.com
   không bao giờ mờ ở hai đầu dải.
 - "Xem thêm / Thu gọn": effect `show-more` (part more-toggle / more-panel).
+- Video chạy khi rê chuột (Section 3 trang chủ): effect `video-lazy` với `trigger: "hover"`,
+  `threshold: 0.5`; khối nhận rê chuột mang part `video-hover` (không có thì là cha trực tiếp
+  của video). Máy có chuột: rê vào chạy, rời ra dừng tại chỗ. Điện thoại: tự chạy khi ≥ 50%
+  trong màn. Có từ 30/11/2026 — builder cũ hơn sẽ từ chối tham số này.
 - Nút lọc theo tham số URL (`/events?place=ha-noi`): effect `filter` gắn lên node bọc cả nút lẫn lưới; nút là Button link mang part `filter-option` (href chứa tham số, "Tất cả" không tham số), mục lặp mang `filter-item`, chữ giá trị trong mục mang `filter-value`. So khớp bỏ dấu/hoa thường. Nút đang chọn style bằng state `filter-active`. Trang site KHÔNG đọc query ở server — lọc chạy ở trình duyệt.
 - Phân trang danh sách (`?page=2`): effect `paginate` gắn lên node bọc cả lưới lẫn thanh số trang; mục lặp mang part `page-item`, thanh số trang là node part `pager` chứa MỘT Button mẫu part `page-link` (effect nhân bản cho từng số, style nút mẫu = style cả dãy), tuỳ chọn Button `page-prev`/`page-next`. Style nút đang chọn bằng state `page-active`, nút lùi/tới ở hai đầu bằng `page-disabled`. Thẻ ngoài trang bị `display:none` nên ảnh lazy không tải.
 - Ảnh trong thẻ/lưới: đặt prop `sizes` trên node Image (vd `"(min-width: 1200px) 33vw, (min-width: 768px) 50vw, 100vw"`). Thiếu nó, next/image tải theo bề rộng GỐC của ảnh — ảnh CMS 3000px trong thẻ 400px.
